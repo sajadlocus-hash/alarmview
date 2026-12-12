@@ -1,0 +1,571 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user workspace configuration, custom checklist rules, and Telegram notification preferences.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the workspace owner.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name for the trader workspace.",
+          "maxLength": 80
+        },
+        "telegramChatId": {
+          "type": "string",
+          "description": "Linked Telegram chat ID for receiving trade alerts.",
+          "maxLength": 32,
+          "pattern": "^-?[0-9]*$"
+        },
+        "telegramNotificationsEnabled": {
+          "type": "boolean",
+          "description": "Whether automated Telegram trade notifications are enabled."
+        },
+        "notifyOnNewTrade": {
+          "type": "boolean",
+          "description": "Send a Telegram summary whenever a new trade is logged."
+        },
+        "notifyOnChecklistIncomplete": {
+          "type": "boolean",
+          "description": "Include warning badge in Telegram alerts if pre-trade checklist was incomplete."
+        },
+        "activeAccountId": {
+          "type": "string",
+          "description": "Currently selected trading account ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "customChecklist": {
+          "type": "array",
+          "description": "Trader-defined custom pre-trade checklist items (max 20)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "displayName",
+        "telegramChatId",
+        "telegramNotificationsEnabled",
+        "notifyOnNewTrade",
+        "notifyOnChecklistIncomplete",
+        "activeAccountId",
+        "customChecklist",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TradingAccount": {
+      "title": "TradingAccount",
+      "description": "A Crypto Spot or Futures trading account and its risk guardrails.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the account owner.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Human-readable trading account name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "marketFocus": {
+          "type": "string",
+          "description": "Primary crypto market mode.",
+          "enum": ["Futures", "Spot", "Mixed"]
+        },
+        "initialCapital": {
+          "type": "number",
+          "description": "Starting USDT equity."
+        },
+        "dailyLossLimitPercent": {
+          "type": "number",
+          "description": "Daily loss threshold percentage."
+        },
+        "maxDrawdownLimitPercent": {
+          "type": "number",
+          "description": "Maximum portfolio drawdown threshold percentage."
+        },
+        "defaultRiskPercent": {
+          "type": "number",
+          "description": "Default risk per trade percentage."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "marketFocus",
+        "initialCapital",
+        "dailyLossLimitPercent",
+        "maxDrawdownLimitPercent",
+        "defaultRiskPercent",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Trade": {
+      "title": "Trade",
+      "description": "An individual Crypto Spot or Futures trade record in the Excel ledger.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the trade owner.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountId": {
+          "type": "string",
+          "description": "Parent TradingAccount document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "description": "Trade date in YYYY-MM-DD format.",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "time": {
+          "type": "string",
+          "description": "Trade execution time in HH:mm format.",
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "symbol": {
+          "type": "string",
+          "description": "Crypto trading pair such as BTCUSDT or SOLUSDT.",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "market": {
+          "type": "string",
+          "description": "Crypto market type.",
+          "enum": ["Futures", "Spot"]
+        },
+        "direction": {
+          "type": "string",
+          "description": "Position direction.",
+          "enum": ["LONG", "SHORT"]
+        },
+        "entryPrice": {
+          "type": "number",
+          "description": "Entry execution price in USDT."
+        },
+        "exitPrice": {
+          "type": "number",
+          "description": "Exit execution price in USDT."
+        },
+        "stopLoss": {
+          "type": "number",
+          "description": "Stop loss price."
+        },
+        "takeProfit": {
+          "type": "number",
+          "description": "Take profit target price."
+        },
+        "volume": {
+          "type": "number",
+          "description": "Position quantity in base coin/token."
+        },
+        "leverage": {
+          "type": "number",
+          "description": "Leverage multiplier (1 for Spot, 1-200 for Futures)."
+        },
+        "fee": {
+          "type": "number",
+          "description": "Total trading and funding fees in USDT."
+        },
+        "setup": {
+          "type": "string",
+          "description": "Strategy setup name.",
+          "maxLength": 80
+        },
+        "timeframe": {
+          "type": "string",
+          "description": "Chart timeframe.",
+          "enum": ["5m", "15m", "1h", "4h", "1D"]
+        },
+        "mistake": {
+          "type": "string",
+          "description": "Execution or psychology mistake tag.",
+          "maxLength": 80
+        },
+        "notes": {
+          "type": "string",
+          "description": "Trader thesis and execution notes.",
+          "maxLength": 1000
+        },
+        "rating": {
+          "type": "number",
+          "description": "Discipline rating from 1 to 5."
+        },
+        "checklist": {
+          "type": "array",
+          "description": "Checked pre-trade checklist item IDs (max 30)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "accountId",
+        "date",
+        "time",
+        "symbol",
+        "market",
+        "direction",
+        "entryPrice",
+        "exitPrice",
+        "stopLoss",
+        "takeProfit",
+        "volume",
+        "leverage",
+        "fee",
+        "setup",
+        "timeframe",
+        "mistake",
+        "notes",
+        "rating",
+        "checklist",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CommunityAdmin": {
+      "title": "CommunityAdmin",
+      "description": "Authorized Community administrator record (managed strictly by the verified website owner).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the authorized admin.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified email address of the admin.",
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "description": "Fixed admin role label.",
+          "enum": ["admin"]
+        },
+        "grantedBy": {
+          "type": "string",
+          "description": "UID of the owner who granted admin access.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["uid", "email", "role", "grantedBy", "createdAt", "updatedAt"]
+    },
+    "CommunityPost": {
+      "title": "CommunityPost",
+      "description": "Owner-published Community Analysis or Notes post with optional chart/image.",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the verified owner/admin author.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Display name of the publisher.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "title": {
+          "type": "string",
+          "description": "Post headline.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "caption": {
+          "type": "string",
+          "description": "Short image caption or summary.",
+          "maxLength": 300
+        },
+        "description": {
+          "type": "string",
+          "description": "Full post analysis or notes content.",
+          "minLength": 1,
+          "maxLength": 5000
+        },
+        "category": {
+          "type": "string",
+          "description": "Community post category.",
+          "enum": ["Analysis", "Notes"]
+        },
+        "status": {
+          "type": "string",
+          "description": "Publication visibility status.",
+          "enum": ["published", "draft", "archived"]
+        },
+        "imageUrl": {
+          "type": "string",
+          "description": "Optional verified HTTPS or server-uploaded media URL.",
+          "maxLength": 500,
+          "pattern": "^(https://[^\\s]+|/api/community/media/[a-f0-9\\-]+\\.(png|jpg|webp|gif))?$"
+        },
+        "symbol": {
+          "type": "string",
+          "description": "Optional crypto pair tag such as BTCUSDT.",
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9_\\-/.]*$"
+        },
+        "tags": {
+          "type": "array",
+          "description": "Optional post tags (max 10)."
+        },
+        "commentsEnabled": {
+          "type": "boolean",
+          "description": "Whether signed-in visitors can post comments."
+        },
+        "likesCount": {
+          "type": "number",
+          "description": "Synchronized count of visitor likes."
+        },
+        "commentsCount": {
+          "type": "number",
+          "description": "Synchronized count of visitor comments."
+        },
+        "lastCommentId": {
+          "type": "string",
+          "description": "Most recent comment document ID used for atomic counter verification.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        },
+        "publishedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Publication timestamp."
+        }
+      },
+      "required": [
+        "authorId",
+        "authorName",
+        "title",
+        "caption",
+        "description",
+        "category",
+        "status",
+        "imageUrl",
+        "symbol",
+        "tags",
+        "commentsEnabled",
+        "likesCount",
+        "commentsCount",
+        "lastCommentId",
+        "createdAt",
+        "updatedAt",
+        "publishedAt"
+      ]
+    },
+    "CommunityPostLike": {
+      "title": "CommunityPostLike",
+      "description": "Per-user like record on a published Community post.",
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "string",
+          "description": "Parent CommunityPost document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who liked the post.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["postId", "userId", "createdAt"]
+    },
+    "CommunityPostComment": {
+      "title": "CommunityPostComment",
+      "description": "Visitor or owner comment on a published Community post.",
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "string",
+          "description": "Parent CommunityPost document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the comment author.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Display name of the comment author.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "body": {
+          "type": "string",
+          "description": "Comment text content.",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "visibility": {
+          "type": "string",
+          "description": "Comment visibility state.",
+          "enum": ["public"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["postId", "authorId", "authorName", "body", "visibility", "createdAt", "updatedAt"]
+    },
+    "CommunityBookmark": {
+      "title": "CommunityBookmark",
+      "description": "Private saved/bookmarked Community post reference owned by a visitor.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the bookmarking user.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "postId": {
+          "type": "string",
+          "description": "Referenced CommunityPost document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["ownerId", "postId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private user profile, checklist templates, and Telegram notification preferences."
+    },
+    "/users/{userId}/accounts/{accountId}": {
+      "schema": {
+        "$ref": "#/entities/TradingAccount"
+      },
+      "description": "Crypto trading accounts belonging to the user."
+    },
+    "/users/{userId}/accounts/{accountId}/trades/{tradeId}": {
+      "schema": {
+        "$ref": "#/entities/Trade"
+      },
+      "description": "Crypto Spot and Futures trades belonging to a specific trading account."
+    },
+    "/users/{userId}/bookmarks/{postId}": {
+      "schema": {
+        "$ref": "#/entities/CommunityBookmark"
+      },
+      "description": "Private bookmarked Community posts for a verified signed-in user."
+    },
+    "/admins/{adminId}": {
+      "schema": {
+        "$ref": "#/entities/CommunityAdmin"
+      },
+      "description": "Authorized Community admins managed solely by the bootstrapped website owner."
+    },
+    "/community_posts/{postId}": {
+      "schema": {
+        "$ref": "#/entities/CommunityPost"
+      },
+      "description": "Owner-published Community Analysis and Notes feed."
+    },
+    "/community_posts/{postId}/likes/{userId}": {
+      "schema": {
+        "$ref": "#/entities/CommunityPostLike"
+      },
+      "description": "Per-user likes synchronized atomically with CommunityPost.likesCount."
+    },
+    "/community_posts/{postId}/comments/{commentId}": {
+      "schema": {
+        "$ref": "#/entities/CommunityPostComment"
+      },
+      "description": "Comments on published Community posts when commentsEnabled is true."
+    }
+  }
+}

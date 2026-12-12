@@ -1,0 +1,16 @@
+{
+  "accounts": {
+    "Dz2TnuMaRvhXSDoH4qNk63SL8093": {
+      "ownerKey": "Dz2TnuMaRvhXSDoH4qNk63SL8093",
+      "chatId": "5378134985",
+      "initialBalance": 10000,
+      "balance": 10000,
+      "realizedPnl": 0,
+      "winCount": 0,
+      "lossCount": 0,
+      "updatedAt": "2026-11-30T16:06:50.537Z"
+    }
+  },
+  "orders": [],
+  "positions": []
+}

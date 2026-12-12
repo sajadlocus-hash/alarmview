@@ -1,0 +1,423 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  FileText,
+  ImagePlus,
+  Pencil,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { CryptoTradeImage, CryptoTradeRow } from '../types/cryptoTrade';
+import {
+  computeCryptoRealizedPnl,
+  computeCryptoRR,
+} from '../utils/cryptoExcelIO';
+import { compressImageFile } from '../utils/cryptoImageStorage';
+import { AppLang, CRYPTO_LABELS } from '../utils/cryptoI18n';
+import { formatSignedUsd } from '../utils/tradeCalculations';
+
+interface CryptoImageViewerModalProps {
+  row: CryptoTradeRow | null;
+  positionNumber: number;
+  lang: AppLang;
+  onClose: () => void;
+  onUpdateImages: (rowId: string, images: CryptoTradeImage[]) => void;
+  onUpdateNotes: (rowId: string, notes: string) => void;
+  onEditFullPosition: (row: CryptoTradeRow) => void;
+}
+
+export function CryptoImageViewerModal({
+  row,
+  positionNumber,
+  lang,
+  onClose,
+  onUpdateImages,
+  onUpdateNotes,
+  onEditFullPosition,
+}: CryptoImageViewerModalProps) {
+  const t = CRYPTO_LABELS[lang];
+  const [activeIdx, setActiveIdx] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [notesDraft, setNotesDraft] = useState('');
+  const [notesSaved, setNotesSaved] = useState(false);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const images = row?.images ?? [];
+
+  useEffect(() => {
+    setActiveIdx(0);
+    setErrorMsg(null);
+    setNotesDraft(row?.notes ?? '');
+    setNotesSaved(false);
+  }, [row?.id, row?.notes]);
+
+  useEffect(() => {
+    if (activeIdx >= images.length && images.length > 0) {
+      setActiveIdx(images.length - 1);
+    }
+  }, [images.length, activeIdx]);
+
+  const flushNotesAndClose = () => {
+    if (row && notesDraft !== (row.notes ?? '')) {
+      onUpdateNotes(row.id, notesDraft);
+    }
+    onClose();
+  };
+
+  useEffect(() => {
+    if (!row) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (notesDraft !== (row.notes ?? '')) {
+          onUpdateNotes(row.id, notesDraft);
+        }
+        onClose();
+      } else if (
+        e.key === 'ArrowLeft' &&
+        images.length > 1 &&
+        document.activeElement?.tagName !== 'TEXTAREA'
+      ) {
+        setActiveIdx((i) => (i - 1 + images.length) % images.length);
+      } else if (
+        e.key === 'ArrowRight' &&
+        images.length > 1 &&
+        document.activeElement?.tagName !== 'TEXTAREA'
+      ) {
+        setActiveIdx((i) => (i + 1) % images.length);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [row, images.length, notesDraft, onUpdateNotes, onClose]);
+
+  if (!row) return null;
+
+  const processFiles = async (files: FileList | File[]) => {
+    const fileArr = Array.from(files).filter((f) => f.type.startsWith('image/'));
+    if (fileArr.length === 0) return;
+
+    setIsProcessing(true);
+    setErrorMsg(null);
+    try {
+      const compressed = await Promise.all(
+        fileArr.map((file) => compressImageFile(file))
+      );
+      const next = [...images, ...compressed];
+      onUpdateImages(row.id, next);
+      setActiveIdx(next.length - 1);
+    } catch {
+      setErrorMsg(t.uploadError);
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const files: File[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (item.type.startsWith('image/')) {
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    if (files.length > 0) {
+      e.preventDefault();
+      void processFiles(files);
+    }
+  };
+
+  const handleDeleteCurrent = (imgId: string) => {
+    const next = images.filter((img) => img.id !== imgId);
+    onUpdateImages(row.id, next);
+  };
+
+  const handleSaveNotes = () => {
+    onUpdateNotes(row.id, notesDraft);
+    setNotesSaved(true);
+    window.setTimeout(() => setNotesSaved(false), 1800);
+  };
+
+  const currentImg = images[activeIdx] ?? null;
+  const rr = computeCryptoRR(row);
+  const pnl = computeCryptoRealizedPnl(row);
+
+  return (
+    <div
+      dir={lang === 'fa' ? 'rtl' : 'ltr'}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="viewer-modal-title"
+      onPaste={handlePaste}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-[2px] p-3 md:p-6"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) flushNotesAndClose();
+      }}
+    >
+      <div className="w-full max-w-5xl max-h-[92vh] flex flex-col bg-white dark:bg-[#121216] border border-slate-200 dark:border-[#2A2A32] shadow-2xl">
+        {/* Header with position identity */}
+        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-[#24242A] bg-slate-50 dark:bg-[#0E0E11] flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <h2
+              id="viewer-modal-title"
+              className="text-sm font-bold text-slate-900 dark:text-[#F4F4F5]"
+            >
+              {t.viewerTitle} #{positionNumber}
+            </h2>
+            <span aria-hidden="true" className="text-slate-400">·</span>
+            <span className="font-mono-num font-semibold text-slate-800 dark:text-zinc-200">
+              {row.coin || '—'}
+            </span>
+            {row.side && (
+              <>
+                <span aria-hidden="true" className="text-slate-400">·</span>
+                <span
+                  className={`font-semibold ${
+                    row.side === 'Long'
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-rose-600 dark:text-rose-400'
+                  }`}
+                >
+                  {row.side === 'Long' ? t.sideLong : t.sideShort}
+                </span>
+              </>
+            )}
+            {rr !== null && (
+              <>
+                <span aria-hidden="true" className="text-slate-400">·</span>
+                <span dir="ltr" className="font-mono-num text-slate-600 dark:text-zinc-400">
+                  1:{rr.toFixed(2)}
+                </span>
+              </>
+            )}
+            {pnl !== null && (
+              <>
+                <span aria-hidden="true" className="text-slate-400">·</span>
+                <span
+                  dir="ltr"
+                  className={`font-mono-num font-semibold ${
+                    pnl > 0
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : pnl < 0
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-slate-600 dark:text-zinc-300'
+                  }`}
+                >
+                  {formatSignedUsd(pnl)}
+                </span>
+              </>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (notesDraft !== (row.notes ?? '')) {
+                  onUpdateNotes(row.id, notesDraft);
+                }
+                onClose();
+                onEditFullPosition(row);
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-zinc-200 bg-white dark:bg-[#1A1A20] border border-slate-200 dark:border-[#2E2E36] hover:bg-slate-100 dark:hover:bg-[#23232B] rounded-md transition-colors cursor-pointer"
+            >
+              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{t.editPositionBtn}</span>
+            </button>
+
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*"
+              multiple
+              onChange={(e) => {
+                if (e.target.files) void processFiles(e.target.files);
+                e.target.value = '';
+              }}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={isProcessing}
+              onClick={() => fileRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-violet-600 hover:bg-violet-500 rounded-md transition-colors cursor-pointer"
+            >
+              <ImagePlus className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{isProcessing ? t.uploadProcessing : t.addPhoto}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={flushNotesAndClose}
+              aria-label={t.closeBtn}
+              className="p-1.5 text-slate-500 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-zinc-100 rounded-sm cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {errorMsg && (
+          <div className="px-5 py-2 bg-rose-50 dark:bg-rose-950/40 border-b border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300">
+            {errorMsg}
+          </div>
+        )}
+
+        {/* Body: Image Stage + Editable Position Notes Side/Bottom Panel */}
+        <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto">
+          {/* Left / Top: Image Viewer */}
+          <div className="flex-1 min-w-0 flex flex-col">
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragging(false);
+                if (e.dataTransfer.files) void processFiles(e.dataTransfer.files);
+              }}
+              className={`flex-1 min-h-[260px] flex flex-col items-center justify-center p-4 overflow-hidden relative bg-slate-100 dark:bg-[#0B0B0D] ${
+                isDragging ? 'ring-2 ring-inset ring-violet-500' : ''
+              }`}
+            >
+              {currentImg ? (
+                <div className="relative w-full h-full flex items-center justify-center min-h-[240px] max-h-[54vh]">
+                  <img
+                    src={currentImg.dataUrl}
+                    alt={currentImg.name}
+                    className="max-w-full max-h-[52vh] object-contain border border-slate-200 dark:border-[#24242A] bg-black"
+                  />
+
+                  {images.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        aria-label={t.viewerPrev}
+                        onClick={() =>
+                          setActiveIdx((i) => (i - 1 + images.length) % images.length)
+                        }
+                        className="absolute start-2 top-1/2 -translate-y-1/2 p-2 bg-black/70 hover:bg-black text-white border border-white/15 rounded-md cursor-pointer"
+                      >
+                        <ChevronLeft className="w-5 h-5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={t.viewerNext}
+                        onClick={() => setActiveIdx((i) => (i + 1) % images.length)}
+                        className="absolute end-2 top-1/2 -translate-y-1/2 p-2 bg-black/70 hover:bg-black text-white border border-white/15 rounded-md cursor-pointer"
+                      >
+                        <ChevronRight className="w-5 h-5" />
+                      </button>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <div
+                  onClick={() => fileRef.current?.click()}
+                  className="w-full max-w-md border border-dashed border-slate-300 dark:border-[#2E2E36] bg-white dark:bg-[#121216] p-8 text-center space-y-2 cursor-pointer hover:border-violet-500 transition-colors"
+                >
+                  <ImagePlus className="w-8 h-8 mx-auto text-violet-500" aria-hidden="true" />
+                  <p className="text-sm font-medium text-slate-800 dark:text-zinc-200">
+                    {t.viewerEmpty}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-zinc-400">
+                    {t.uploadDropTitle}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {images.length > 0 && currentImg && (
+              <div className="px-4 py-2.5 border-t border-slate-200 dark:border-[#24242A] bg-slate-50 dark:bg-[#0E0E11] flex flex-wrap items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-2 overflow-x-auto max-w-full py-0.5">
+                  {images.map((img, i) => (
+                    <button
+                      key={img.id}
+                      type="button"
+                      onClick={() => setActiveIdx(i)}
+                      className={`w-12 h-9 shrink-0 border overflow-hidden cursor-pointer transition-opacity ${
+                        i === activeIdx
+                          ? 'border-violet-500 ring-2 ring-violet-500/40 opacity-100'
+                          : 'border-slate-300 dark:border-[#2B2B33] opacity-60 hover:opacity-100'
+                      }`}
+                    >
+                      <img
+                        src={img.dataUrl}
+                        alt={img.name}
+                        className="w-full h-full object-cover"
+                      />
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-3 text-xs">
+                  <span className="text-slate-500 dark:text-zinc-400 font-mono-num">
+                    {activeIdx + 1} / {images.length}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteCurrent(currentImg.id)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-900/60 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-md cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{t.viewerRemove}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Right / Bottom: Editable Position Notes */}
+          <div className="w-full lg:w-80 border-t lg:border-t-0 lg:border-s border-slate-200 dark:border-[#24242A] bg-white dark:bg-[#121216] p-4 flex flex-col gap-3 shrink-0">
+            <div className="flex items-center justify-between">
+              <label
+                htmlFor="viewer-position-notes"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-zinc-200"
+              >
+                <FileText className="w-3.5 h-3.5 text-violet-500" aria-hidden="true" />
+                <span>{t.fieldNotes}</span>
+              </label>
+
+              {notesSaved && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                  <Check className="w-3 h-3" aria-hidden="true" />
+                  <span>{t.notesSaved}</span>
+                </span>
+              )}
+            </div>
+
+            <textarea
+              id="viewer-position-notes"
+              rows={8}
+              placeholder={t.phNotes}
+              value={notesDraft}
+              onChange={(e) => setNotesDraft(e.target.value)}
+              onBlur={() => {
+                if (notesDraft !== (row.notes ?? '')) {
+                  onUpdateNotes(row.id, notesDraft);
+                }
+              }}
+              className="flex-1 min-h-[160px] w-full px-3 py-2 text-xs leading-relaxed bg-slate-50 dark:bg-[#0B0B0D] border border-slate-200 dark:border-[#24242A] rounded-sm text-slate-900 dark:text-[#F4F4F5] placeholder:text-slate-400 dark:placeholder:text-zinc-600 focus:outline-2 focus:outline-violet-500 resize-y"
+            />
+
+            <button
+              type="button"
+              onClick={handleSaveNotes}
+              className="w-full py-2 px-3 text-xs font-semibold text-white bg-violet-600 hover:bg-violet-500 rounded-md transition-colors cursor-pointer"
+            >
+              {t.saveNotes}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

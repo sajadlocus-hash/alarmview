@@ -1,0 +1,6 @@
+{
+  "name": "اکسل ترید",
+  "description": "صفحه گسترده و دفتر ثبت معاملات ترید با محاسبه خودکار سود و زیان، ریسک به ریوارد و خروجی اکسل",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,36 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Global Safety Net (Default Deny)
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isVerifiedUser() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isCommunityOwner() {
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && (
+          request.auth.token.email == 'regnallucxr@gmail.com'
+          || firestore.exists(/databases/ai-studio-afd90e72-409a-4a75-92ad-06bf2d878b83/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    // Owner-only Community publication images
+    match /community_posts/{ownerId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isCommunityOwner()
+        && request.auth.uid == ownerId
+        && fileName.matches('^[a-zA-Z0-9_\\-]+\\.(png|jpg|jpeg|webp|gif)$')
+        && request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(png|jpeg|webp|gif)');
+      allow delete: if isCommunityOwner() && request.auth.uid == ownerId;
+    }
+  }
+}

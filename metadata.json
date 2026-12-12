@@ -1,0 +1,8 @@
+{
+  "name": "AlarmView — Crypto Price Alerts & Telegram Bot",
+  "description": "سیستم هشدار لحظه‌ای قیمت ارزهای دیجیتال با نمودار تعاملی تریدینگ‌ویو و ارسال پیام خودکار به ربات تلگرام.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

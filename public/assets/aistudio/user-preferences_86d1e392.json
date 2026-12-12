@@ -1,0 +1,25 @@
+{
+  "web:browser_zo6whkv6_mx7phqov": {
+    "favorites": [],
+    "activeRules": [],
+    "excludeStablecoins": false,
+    "savedPresets": [],
+    "btcVolumeFilter": {
+      "enabled": false,
+      "timeframe": "24h",
+      "min": "",
+      "max": ""
+    },
+    "priceAlerts": [],
+    "preferredCategory": "Other",
+    "sortKey": "delta1h",
+    "sortOrder": "desc",
+    "chartTimeframe": "4h",
+    "quoteCurrency": "USD",
+    "viewLayout": "table",
+    "autoRefreshSeconds": 300,
+    "pageSize": 50,
+    "compactRows": true,
+    "updatedAt": 1796313537266
+  }
+}

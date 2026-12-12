@@ -1,0 +1,64 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-slate-50: #fafafa;
+  --color-slate-100: #f4f4f5;
+  --color-slate-200: #e5e5e5;
+  --color-slate-300: #d4d4d4;
+  --color-slate-400: #a1a1a1;
+  --color-slate-500: #737373;
+  --color-slate-600: #525252;
+  --color-slate-700: #303030;
+  --color-slate-800: #1f1f1f;
+  --color-slate-900: #141414;
+  --color-slate-950: #0b0b0b;
+}
+
+@layer base {
+  :root {
+    --font-sans-en: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-sans-fa: 'Vazirmatn', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  html[lang="en"] {
+    font-family: var(--font-sans-en);
+  }
+
+  html[lang="fa"] {
+    font-family: var(--font-sans-fa);
+  }
+
+  body {
+    font-family: inherit;
+    overflow-x: hidden;
+  }
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.excel-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.excel-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.excel-scroll::-webkit-scrollbar-thumb {
+  background: rgba(161, 161, 161, 0.28);
+  border-radius: 4px;
+}
+
+.excel-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(161, 161, 161, 0.48);
+}

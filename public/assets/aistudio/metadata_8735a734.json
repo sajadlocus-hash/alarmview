@@ -1,0 +1,6 @@
+{
+  "name": "LiveCoinWatch Glass Pro",
+  "description": "Advanced Telegram Mini App cryptocurrency market screener powered exclusively by LiveCoinWatch market data.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
