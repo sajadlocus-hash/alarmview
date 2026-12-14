@@ -13,8 +13,9 @@ import {
   X,
   ZoomIn,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { normalizeUserScopeKey } from '../lib/scopedStorage';
 import type {
   AlarmCondition,
   AlarmFrequency,
@@ -23,6 +24,7 @@ import type {
   ChartInterval,
   MarketTicker,
   ScenarioBias,
+  ScenarioBranch,
   ScenarioConditionCheck,
   ScenarioDirection,
   ScenarioSessionTag,
@@ -32,10 +34,10 @@ import type {
   WatchlistAsset,
 } from '../../shared/types';
 import { formatPrice } from '../lib/format';
-import CoinBadge from './CoinBadge';
 
 interface TradeScenariosViewProps {
   lang: AppLanguage;
+  userScopeKey?: string;
   authHeaders: (extra?: Record<string, string>) => Record<string, string>;
   tickers: MarketTicker[];
   watchlist: WatchlistAsset[];
@@ -52,6 +54,24 @@ interface TradeScenariosViewProps {
   }) => Promise<{ ok: boolean; error?: string }>;
 }
 
+interface ScenarioDraftBranch {
+  id: string;
+  key: string;
+  title: string;
+  condition: string;
+  images: string[];
+  priceLevel: string;
+}
+
+const MAX_BRANCH_IMAGES = 8;
+
+function getBranchImages(br: Pick<ScenarioBranch, 'image' | 'images'>): string[] {
+  if (Array.isArray(br.images) && br.images.length > 0) {
+    return br.images;
+  }
+  return br.image ? [br.image] : [];
+}
+
 interface ScenarioDraft {
   symbol: string;
   title: string;
@@ -61,67 +81,173 @@ interface ScenarioDraft {
   status: ScenarioStatus;
   contextNote: string;
   direction: ScenarioDirection;
-  ifCondition: string;
   entryPrice: string;
   stopLoss: string;
   takeProfit1: string;
   takeProfit2: string;
   checklist: ScenarioConditionCheck[];
-  invalidationPrice: string;
-  elseCondition: string;
   altDirection: ScenarioDirection | 'wait';
   altEntryPrice: string;
   altStopLoss: string;
   altTakeProfit: string;
-  planCPrice: string;
   planCDirection: ScenarioDirection | 'wait';
-  planCCondition: string;
-  planBTitle: string;
-  planCTitle: string;
-  planAImage: string;
-  planBImage: string;
-  planCImage: string;
+  branches: ScenarioDraftBranch[];
   executedPlan: 'none' | 'plan_a' | 'plan_b' | 'plan_c';
   reviewNote: string;
 }
 
+function makeBranchId(): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `br_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function getScenarioBranches(sc: TradeScenario): ScenarioBranch[] {
+  if (Array.isArray(sc.branches) && sc.branches.length > 0) {
+    return sc.branches.map((br, idx) => {
+      const imgs = getBranchImages(br);
+      return {
+        ...br,
+        key: String.fromCharCode(65 + idx),
+        ...(imgs[0] ? { image: imgs[0] } : {}),
+        ...(imgs.length > 0 ? { images: imgs } : {}),
+      };
+    });
+  }
+  const out: ScenarioBranch[] = [
+    {
+      id: 'A',
+      key: 'A',
+      title: sc.title ?? '',
+      condition: sc.ifCondition ?? '',
+      image: sc.planAImage,
+      images: sc.planAImage ? [sc.planAImage] : [],
+      priceLevel: null,
+    },
+  ];
+  if (sc.planBTitle || sc.invalidationPrice || sc.elseCondition || sc.planBImage) {
+    out.push({
+      id: 'B',
+      key: 'B',
+      title: sc.planBTitle ?? '',
+      condition: sc.elseCondition ?? '',
+      image: sc.planBImage,
+      images: sc.planBImage ? [sc.planBImage] : [],
+      priceLevel: sc.invalidationPrice ?? null,
+    });
+  }
+  if (sc.planCTitle || sc.planCPrice || sc.planCCondition || sc.planCImage) {
+    out.push({
+      id: 'C',
+      key: 'C',
+      title: sc.planCTitle ?? '',
+      condition: sc.planCCondition ?? '',
+      image: sc.planCImage,
+      images: sc.planCImage ? [sc.planCImage] : [],
+      priceLevel: sc.planCPrice ?? null,
+    });
+  }
+  return out;
+}
+
+const BRANCH_THEMES = [
+  {
+    box: 'bg-emerald-500/[0.04] dark:bg-emerald-500/[0.05] border-emerald-500/25',
+    textArea: 'bg-emerald-500/[0.04] border-emerald-500/25',
+    title: 'text-emerald-700 dark:text-emerald-300',
+    imgBorder: 'border-emerald-500/30',
+    upload:
+      'border-emerald-500/40 bg-emerald-500/[0.05] hover:bg-emerald-500/[0.1] text-emerald-700 dark:text-emerald-300',
+  },
+  {
+    box: 'bg-amber-500/[0.04] dark:bg-amber-500/[0.05] border-amber-500/20',
+    textArea: 'bg-amber-500/[0.04] border-amber-500/20',
+    title: 'text-amber-700 dark:text-amber-300',
+    imgBorder: 'border-amber-500/30',
+    upload:
+      'border-amber-500/40 bg-amber-500/[0.05] hover:bg-amber-500/[0.1] text-amber-700 dark:text-amber-300',
+  },
+  {
+    box: 'bg-sky-500/[0.04] dark:bg-sky-500/[0.05] border-sky-500/20',
+    textArea: 'bg-sky-500/[0.04] border-sky-500/20',
+    title: 'text-sky-700 dark:text-sky-300',
+    imgBorder: 'border-sky-500/30',
+    upload:
+      'border-sky-500/40 bg-sky-500/[0.05] hover:bg-sky-500/[0.1] text-sky-700 dark:text-sky-300',
+  },
+  {
+    box: 'bg-violet-500/[0.04] dark:bg-violet-500/[0.05] border-violet-500/20',
+    textArea: 'bg-violet-500/[0.04] border-violet-500/20',
+    title: 'text-violet-700 dark:text-violet-300',
+    imgBorder: 'border-violet-500/30',
+    upload:
+      'border-violet-500/40 bg-violet-500/[0.05] hover:bg-violet-500/[0.1] text-violet-700 dark:text-violet-300',
+  },
+  {
+    box: 'bg-rose-500/[0.04] dark:bg-rose-500/[0.05] border-rose-500/20',
+    textArea: 'bg-rose-500/[0.04] border-rose-500/20',
+    title: 'text-rose-700 dark:text-rose-300',
+    imgBorder: 'border-rose-500/30',
+    upload:
+      'border-rose-500/40 bg-rose-500/[0.05] hover:bg-rose-500/[0.1] text-rose-700 dark:text-rose-300',
+  },
+  {
+    box: 'bg-teal-500/[0.04] dark:bg-teal-500/[0.05] border-teal-500/20',
+    textArea: 'bg-teal-500/[0.04] border-teal-500/20',
+    title: 'text-teal-700 dark:text-teal-300',
+    imgBorder: 'border-teal-500/30',
+    upload:
+      'border-teal-500/40 bg-teal-500/[0.05] hover:bg-teal-500/[0.1] text-teal-700 dark:text-teal-300',
+  },
+];
+
+function getBranchTheme(idx: number) {
+  return BRANCH_THEMES[idx % BRANCH_THEMES.length];
+}
+
 function emptyDraft(defaultSym = 'BTCUSDT', lang: AppLanguage = 'fa'): ScenarioDraft {
   const base = defaultSym.replace(/USDT$/, '') || 'BTC';
+  const defaultTitle = `${base} ${lang === 'en' ? 'Setup' : 'ستاپ'}`;
   return {
     symbol: defaultSym,
-    title: `${base} ${lang === 'en' ? 'Setup' : 'ستاپ'}`,
+    title: defaultTitle,
     timeframe: '1h',
     sessionTag: 'any',
     bias: 'bullish',
     status: 'planned',
     contextNote: '',
     direction: 'long',
-    ifCondition: '',
     entryPrice: '',
     stopLoss: '',
     takeProfit1: '',
     takeProfit2: '',
     checklist: [],
-    invalidationPrice: '',
-    elseCondition: '',
     altDirection: 'wait',
     altEntryPrice: '',
     altStopLoss: '',
     altTakeProfit: '',
-    planCPrice: '',
     planCDirection: 'wait',
-    planCCondition: '',
-    planBTitle: '',
-    planCTitle: '',
-    planAImage: '',
-    planBImage: '',
-    planCImage: '',
+    branches: [
+      { id: makeBranchId(), key: 'A', title: defaultTitle, condition: '', images: [], priceLevel: '' },
+      { id: makeBranchId(), key: 'B', title: '', condition: '', images: [], priceLevel: '' },
+      { id: makeBranchId(), key: 'C', title: '', condition: '', images: [], priceLevel: '' },
+    ],
     executedPlan: 'none',
     reviewNote: '',
   };
 }
 
 function scenarioToDraft(sc: TradeScenario): ScenarioDraft {
+  const branchesSource = getScenarioBranches(sc);
+  const branches: ScenarioDraftBranch[] = branchesSource.map((br, idx) => ({
+    id: br.id || makeBranchId(),
+    key: String.fromCharCode(65 + idx),
+    title: br.title ?? (idx === 0 ? sc.title : ''),
+    condition: br.condition ?? '',
+    images: getBranchImages(br),
+    priceLevel:
+      br.priceLevel !== undefined && br.priceLevel !== null ? String(br.priceLevel) : '',
+  }));
   return {
     symbol: sc.symbol,
     title: sc.title,
@@ -131,27 +257,17 @@ function scenarioToDraft(sc: TradeScenario): ScenarioDraft {
     status: sc.status,
     contextNote: sc.contextNote,
     direction: sc.direction,
-    ifCondition: sc.ifCondition,
     entryPrice: sc.entryPrice !== null ? String(sc.entryPrice) : '',
     stopLoss: sc.stopLoss !== null ? String(sc.stopLoss) : '',
     takeProfit1: sc.takeProfit1 !== null ? String(sc.takeProfit1) : '',
     takeProfit2: sc.takeProfit2 !== null ? String(sc.takeProfit2) : '',
     checklist: sc.checklist ?? [],
-    invalidationPrice: sc.invalidationPrice !== null ? String(sc.invalidationPrice) : '',
-    elseCondition: sc.elseCondition,
     altDirection: sc.altDirection,
     altEntryPrice: sc.altEntryPrice !== null ? String(sc.altEntryPrice) : '',
     altStopLoss: sc.altStopLoss !== null ? String(sc.altStopLoss) : '',
     altTakeProfit: sc.altTakeProfit !== null ? String(sc.altTakeProfit) : '',
-    planCPrice:
-      sc.planCPrice !== undefined && sc.planCPrice !== null ? String(sc.planCPrice) : '',
     planCDirection: sc.planCDirection ?? 'wait',
-    planCCondition: sc.planCCondition ?? '',
-    planBTitle: sc.planBTitle ?? '',
-    planCTitle: sc.planCTitle ?? '',
-    planAImage: sc.planAImage ?? '',
-    planBImage: sc.planBImage ?? '',
-    planCImage: sc.planCImage ?? '',
+    branches,
     executedPlan: sc.executedPlan,
     reviewNote: sc.reviewNote,
   };
@@ -186,35 +302,44 @@ function formatPctDist(fromPrice: number | undefined, target: number | null): st
   return `${diff >= 0 ? '+' : ''}${diff.toFixed(2)}%`;
 }
 
-let scenariosViewCache: {
-  scenarios: TradeScenario[];
-  tickers: MarketTicker[];
-  channelId: string;
-} | null = null;
+const scenariosViewCache = new Map<
+  string,
+  {
+    scenarios: TradeScenario[];
+    tickers: MarketTicker[];
+    channelId: string;
+  }
+>();
 
 export default function TradeScenariosView({
   lang,
+  userScopeKey,
   authHeaders,
   tickers,
   watchlist,
   telegramStatus,
   onCreateAlarm,
 }: TradeScenariosViewProps) {
+  const scopeKey = normalizeUserScopeKey(userScopeKey);
+  const authHeadersRef = useRef(authHeaders);
+  authHeadersRef.current = authHeaders;
+  const cachedView = scenariosViewCache.get(scopeKey);
+
   const [scenarios, setScenarios] = useState<TradeScenario[]>(
-    () => scenariosViewCache?.scenarios ?? [],
+    () => cachedView?.scenarios ?? [],
   );
   const [scenarioTickers, setScenarioTickers] = useState<MarketTicker[]>(
-    () => scenariosViewCache?.tickers ?? [],
+    () => cachedView?.tickers ?? [],
   );
   const [channelId, setChannelId] = useState<string>(
-    () => scenariosViewCache?.channelId ?? '',
+    () => cachedView?.channelId ?? '',
   );
   const [channelInput, setChannelInput] = useState<string>(
-    () => scenariosViewCache?.channelId ?? '',
+    () => cachedView?.channelId ?? '',
   );
   const [channelPanelOpen, setChannelPanelOpen] = useState(false);
   const [savingChannel, setSavingChannel] = useState(false);
-  const [loading, setLoading] = useState(() => scenariosViewCache === null);
+  const [loading, setLoading] = useState(() => cachedView === undefined);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState<ScenarioDraft>(() =>
@@ -271,12 +396,27 @@ export default function TradeScenariosView({
     return canvas.toDataURL('image/jpeg', 0.84);
   }, []);
 
-  const handlePlanImageFile = useCallback(
-    async (planKey: 'planAImage' | 'planBImage' | 'planCImage', file: File | null | undefined) => {
-      if (!file || !file.type.startsWith('image/')) return;
+  const handleBranchImageFiles = useCallback(
+    async (branchId: string, files: FileList | File[] | null | undefined) => {
+      if (!files) return;
+      const imageFiles = Array.from(files).filter((f) => f.type.startsWith('image/'));
+      if (imageFiles.length === 0) return;
       try {
-        const compressed = await compressImageFileToDataUrl(file);
-        setDraft((prev) => ({ ...prev, [planKey]: compressed }));
+        const compressedList = await Promise.all(
+          imageFiles.slice(0, MAX_BRANCH_IMAGES).map((file) => compressImageFileToDataUrl(file)),
+        );
+        setDraft((prev) => ({
+          ...prev,
+          branches: prev.branches.map((br) => {
+            if (br.id !== branchId) return br;
+            const merged = [...br.images];
+            for (const url of compressedList) {
+              if (merged.length >= MAX_BRANCH_IMAGES) break;
+              if (!merged.includes(url)) merged.push(url);
+            }
+            return { ...br, images: merged };
+          }),
+        }));
       } catch {
         setModalError(
           lang === 'en' ? 'Failed to process selected image.' : 'پردازش عکس انتخاب‌شده ناموفق بود.',
@@ -286,31 +426,92 @@ export default function TradeScenariosView({
     [compressImageFileToDataUrl, lang],
   );
 
-  const handlePlanPaste = useCallback(
-    (
-      planKey: 'planAImage' | 'planBImage' | 'planCImage',
-      e: React.ClipboardEvent<HTMLTextAreaElement>,
-    ) => {
+  const handleBranchPaste = useCallback(
+    (branchId: string, e: React.ClipboardEvent<HTMLTextAreaElement>) => {
       const items = e.clipboardData?.items;
       if (!items) return;
+      const pastedFiles: File[] = [];
       for (const item of items) {
         if (item.type.startsWith('image/')) {
           const file = item.getAsFile();
-          if (file) {
-            e.preventDefault();
-            void handlePlanImageFile(planKey, file);
-            break;
-          }
+          if (file) pastedFiles.push(file);
         }
       }
+      if (pastedFiles.length > 0) {
+        e.preventDefault();
+        void handleBranchImageFiles(branchId, pastedFiles);
+      }
     },
-    [handlePlanImageFile],
+    [handleBranchImageFiles],
+  );
+
+  const handleRemoveBranchImage = useCallback((branchId: string, imageIdx: number) => {
+    setDraft((prev) => ({
+      ...prev,
+      branches: prev.branches.map((br) =>
+        br.id === branchId
+          ? { ...br, images: br.images.filter((_, idx) => idx !== imageIdx) }
+          : br,
+      ),
+    }));
+  }, []);
+
+  const handleAddBranch = useCallback(() => {
+    setDraft((prev) => {
+      if (prev.branches.length >= 12) return prev;
+      const nextKey = String.fromCharCode(65 + prev.branches.length);
+      return {
+        ...prev,
+        branches: [
+          ...prev.branches,
+          {
+            id: makeBranchId(),
+            key: nextKey,
+            title: '',
+            condition: '',
+            images: [],
+            priceLevel: '',
+          },
+        ],
+      };
+    });
+  }, []);
+
+  const handleRemoveBranch = useCallback((branchId: string) => {
+    setDraft((prev) => {
+      if (prev.branches.length <= 1) return prev;
+      const filtered = prev.branches
+        .filter((br) => br.id !== branchId)
+        .map((br, idx) => ({
+          ...br,
+          key: String.fromCharCode(65 + idx),
+        }));
+      return {
+        ...prev,
+        branches: filtered,
+      };
+    });
+  }, []);
+
+  const updateBranchField = useCallback(
+    (branchId: string, field: 'title' | 'condition' | 'priceLevel', value: string) => {
+      setDraft((prev) => ({
+        ...prev,
+        branches: prev.branches.map((br) =>
+          br.id === branchId ? { ...br, [field]: value } : br,
+        ),
+      }));
+    },
+    [],
   );
 
   const fetchScenarios = useCallback(
     async (signal?: AbortSignal) => {
       try {
-        const res = await fetch('/api/scenarios', { headers: authHeaders(), signal });
+        const res = await fetch('/api/scenarios', {
+          headers: authHeadersRef.current(),
+          signal,
+        });
         if (!res.ok || signal?.aborted) return;
         const data = (await res.json()) as {
           scenarios: TradeScenario[];
@@ -320,11 +521,11 @@ export default function TradeScenariosView({
         const nextScenarios = data.scenarios ?? [];
         const nextTickers = data.tickers ?? [];
         const nextChannelId = typeof data.channelId === 'string' ? data.channelId : '';
-        scenariosViewCache = {
+        scenariosViewCache.set(scopeKey, {
           scenarios: nextScenarios,
           tickers: nextTickers,
           channelId: nextChannelId,
-        };
+        });
         setScenarios(nextScenarios);
         setScenarioTickers(nextTickers);
         setChannelId(nextChannelId);
@@ -337,7 +538,7 @@ export default function TradeScenariosView({
         }
       }
     },
-    [authHeaders],
+    [scopeKey],
   );
 
   useEffect(() => {
@@ -361,7 +562,7 @@ export default function TradeScenariosView({
       try {
         const res = await fetch('/api/portfolios/quote-prices', {
           method: 'POST',
-          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          headers: authHeadersRef.current({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({ symbols: [draft.symbol] }),
         });
         if (!res.ok || cancelled) return;
@@ -380,7 +581,7 @@ export default function TradeScenariosView({
     return () => {
       cancelled = true;
     };
-  }, [authHeaders, draft.symbol, editorOpen, tickerMap]);
+  }, [draft.symbol, editorOpen, tickerMap]);
 
   const openNewModal = () => {
     setEditingId(null);
@@ -420,8 +621,9 @@ export default function TradeScenariosView({
       const next = data.channelId ?? '';
       setChannelId(next);
       setChannelInput(next);
-      if (scenariosViewCache) {
-        scenariosViewCache = { ...scenariosViewCache, channelId: next };
+      const curCache = scenariosViewCache.get(scopeKey);
+      if (curCache) {
+        scenariosViewCache.set(scopeKey, { ...curCache, channelId: next });
       }
       setChannelPanelOpen(false);
       setBannerMsg({
@@ -449,38 +651,59 @@ export default function TradeScenariosView({
     setSaving(true);
     setModalError(null);
 
+    const normalizedBranches: ScenarioBranch[] = draft.branches.map((br, idx) => {
+      const priceLevel = parseOptionalNum(br.priceLevel);
+      const imgs = br.images.slice(0, MAX_BRANCH_IMAGES);
+      return {
+        id: br.id,
+        key: String.fromCharCode(65 + idx),
+        title: br.title.trim(),
+        condition: br.condition,
+        ...(imgs[0] ? { image: imgs[0] } : {}),
+        ...(imgs.length > 0 ? { images: imgs } : {}),
+        ...(priceLevel !== null ? { priceLevel } : {}),
+      };
+    });
+    const branchA = normalizedBranches[0];
+    const branchB = normalizedBranches[1];
+    const branchC = normalizedBranches[2];
+
+    const primaryTitle =
+      branchA?.title ||
+      draft.title.trim() ||
+      `${draft.symbol.replace(/USDT$/, '')} ${lang === 'en' ? 'Setup' : 'ستاپ'}`;
+
     const payload = {
       symbol: draft.symbol,
       baseAsset: draft.symbol.replace(/USDT$/, ''),
-      title:
-        draft.title.trim() ||
-        `${draft.symbol.replace(/USDT$/, '')} ${lang === 'en' ? 'Setup' : 'ستاپ'}`,
+      title: primaryTitle,
       timeframe: draft.timeframe,
       sessionTag: draft.sessionTag,
       bias: draft.bias,
       status: draft.status,
       contextNote: draft.contextNote,
       direction: draft.direction,
-      ifCondition: draft.ifCondition,
+      ifCondition: branchA?.condition ?? '',
       entryPrice: parseOptionalNum(draft.entryPrice),
       stopLoss: parseOptionalNum(draft.stopLoss),
       takeProfit1: parseOptionalNum(draft.takeProfit1),
       takeProfit2: parseOptionalNum(draft.takeProfit2),
       checklist: draft.checklist,
-      invalidationPrice: parseOptionalNum(draft.invalidationPrice),
-      elseCondition: draft.elseCondition,
+      invalidationPrice: branchB?.priceLevel ?? null,
+      elseCondition: branchB?.condition ?? '',
       altDirection: draft.altDirection,
       altEntryPrice: parseOptionalNum(draft.altEntryPrice),
       altStopLoss: parseOptionalNum(draft.altStopLoss),
       altTakeProfit: parseOptionalNum(draft.altTakeProfit),
-      planCPrice: parseOptionalNum(draft.planCPrice),
+      planCPrice: branchC?.priceLevel ?? null,
       planCDirection: draft.planCDirection,
-      planCCondition: draft.planCCondition,
-      planBTitle: draft.planBTitle.trim(),
-      planCTitle: draft.planCTitle.trim(),
-      planAImage: draft.planAImage,
-      planBImage: draft.planBImage,
-      planCImage: draft.planCImage,
+      planCCondition: branchC?.condition ?? '',
+      planBTitle: branchB?.title ?? '',
+      planCTitle: branchC?.title ?? '',
+      planAImage: branchA?.image ?? '',
+      planBImage: branchB?.image ?? '',
+      planCImage: branchC?.image ?? '',
+      branches: normalizedBranches,
       executedPlan: draft.executedPlan,
       reviewNote: draft.reviewNote,
     };
@@ -819,168 +1042,134 @@ export default function TradeScenariosView({
                     </p>
                   )}
 
-                  {/* Plan A Box */}
-                  <div className="rounded-xl bg-emerald-500/[0.04] dark:bg-emerald-500/[0.05] border border-emerald-500/20 p-3 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-                        {lang === 'en' ? 'PLAN A · IF Triggered' : 'پلن A · اگر شرط ورود تایید شد'}
-                      </span>
-                      <div className="flex items-center gap-2 text-[11px] font-mono-num" dir="ltr">
-                        <span className="text-slate-500 dark:text-[#8E8E93]">
-                          {sessionTagLabel(sc.sessionTag)}
-                        </span>
-                        {rrInfo && (
-                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold">
-                            R:R 1:{rrInfo.rr.toFixed(2)}
+                  {/* Dynamic Scenario Branches (Scenario A, B, C, D...) */}
+                  {getScenarioBranches(sc).map((branch, idx) => {
+                    const theme = getBranchTheme(idx);
+                    const key = branch.key || String.fromCharCode(65 + idx);
+                    const isFirst = idx === 0;
+                    const branchImages = getBranchImages(branch);
+                    const hasContent =
+                      isFirst ||
+                      Boolean(
+                        branch.title ||
+                          branch.condition ||
+                          branchImages.length > 0 ||
+                          branch.priceLevel,
+                      );
+                    if (!hasContent) return null;
+
+                    return (
+                      <div key={branch.id || key} className={`rounded-xl border p-3 space-y-2 ${theme.box}`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={`inline-flex items-center gap-1 text-[11px] font-bold ${theme.title}`}>
+                            {!isFirst && <ShieldAlert className="w-3.5 h-3.5" />}
+                            {lang === 'en' ? `Scenario ${key}` : `سناریو ${key}`}
+                            {!isFirst && branch.title ? ` · ${branch.title}` : ''}
                           </span>
+
+                          {isFirst ? (
+                            <div className="flex items-center gap-2 text-[11px] font-mono-num" dir="ltr">
+                              <span className="text-slate-500 dark:text-[#8E8E93]">
+                                {sessionTagLabel(sc.sessionTag)}
+                              </span>
+                              {rrInfo && (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold">
+                                  R:R 1:{rrInfo.rr.toFixed(2)}
+                                </span>
+                              )}
+                            </div>
+                          ) : branch.priceLevel ? (
+                            <span
+                              className={`font-mono-num text-[11px] font-bold ${
+                                idx === 1
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : theme.title
+                              }`}
+                              dir="ltr"
+                            >
+                              ${formatPrice(branch.priceLevel)}{' '}
+                              {idx === 1 && invDist ? `(${invDist})` : ''}
+                            </span>
+                          ) : null}
+                        </div>
+
+                        {branch.condition && (
+                          <p className="text-xs text-slate-800 dark:text-zinc-200 leading-relaxed whitespace-pre-wrap">
+                            {branch.condition}
+                          </p>
+                        )}
+
+                        {branchImages.length > 0 && (
+                          <div
+                            className={`grid gap-2 ${
+                              branchImages.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
+                            }`}
+                          >
+                            {branchImages.map((imgUrl, imgIdx) => (
+                              <button
+                                key={`${branch.id || key}-img-${imgIdx}`}
+                                type="button"
+                                onClick={() => setPreviewImage(imgUrl)}
+                                className={`group relative block w-full overflow-hidden rounded-xl border bg-black/20 cursor-pointer ${theme.imgBorder}`}
+                              >
+                                <img
+                                  src={imgUrl}
+                                  alt={`Scenario ${key} #${imgIdx + 1}`}
+                                  className={`w-full object-cover ${
+                                    branchImages.length === 1 ? 'max-h-44' : 'h-32'
+                                  }`}
+                                />
+                                <span className="absolute bottom-2 end-2 inline-flex items-center gap-1 rounded-lg bg-black/65 px-2 py-1 text-[10px] text-white opacity-90 group-hover:opacity-100">
+                                  <ZoomIn className="w-3 h-3" />
+                                  {lang === 'en' ? 'Zoom' : 'بزرگ‌نمایی'}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        {isFirst && (sc.entryPrice || sc.stopLoss || sc.takeProfit1 || sc.takeProfit2) && (
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1" dir="ltr">
+                            <div className="rounded-lg bg-white/80 dark:bg-[#0D0E12] border border-slate-200/70 dark:border-white/[0.06] px-2.5 py-1.5">
+                              <div className="text-[10px] text-slate-400">
+                                {lang === 'en' ? 'Entry' : 'نقطه ورود'}
+                              </div>
+                              <div className="font-mono-num text-xs font-bold text-slate-900 dark:text-zinc-100 tabular-nums">
+                                {sc.entryPrice ? `$${formatPrice(sc.entryPrice)}` : '—'}
+                              </div>
+                              {entryDist && (
+                                <div className="text-[10px] font-mono-num text-indigo-500">{entryDist}</div>
+                              )}
+                            </div>
+                            <div className="rounded-lg bg-white/80 dark:bg-[#0D0E12] border border-slate-200/70 dark:border-white/[0.06] px-2.5 py-1.5">
+                              <div className="text-[10px] text-slate-400">
+                                {lang === 'en' ? 'Stop Loss' : 'حد ضرر'}
+                              </div>
+                              <div className="font-mono-num text-xs font-bold text-rose-600 dark:text-rose-400 tabular-nums">
+                                {sc.stopLoss ? `$${formatPrice(sc.stopLoss)}` : '—'}
+                              </div>
+                            </div>
+                            <div className="rounded-lg bg-white/80 dark:bg-[#0D0E12] border border-slate-200/70 dark:border-white/[0.06] px-2.5 py-1.5">
+                              <div className="text-[10px] text-slate-400">
+                                {lang === 'en' ? 'TP 1' : 'تارگت ۱'}
+                              </div>
+                              <div className="font-mono-num text-xs font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                                {sc.takeProfit1 ? `$${formatPrice(sc.takeProfit1)}` : '—'}
+                              </div>
+                            </div>
+                            <div className="rounded-lg bg-white/80 dark:bg-[#0D0E12] border border-slate-200/70 dark:border-white/[0.06] px-2.5 py-1.5">
+                              <div className="text-[10px] text-slate-400">
+                                {lang === 'en' ? 'TP 2' : 'تارگت ۲'}
+                              </div>
+                              <div className="font-mono-num text-xs font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                                {sc.takeProfit2 ? `$${formatPrice(sc.takeProfit2)}` : '—'}
+                              </div>
+                            </div>
+                          </div>
                         )}
                       </div>
-                    </div>
-
-                    {sc.ifCondition && (
-                      <p className="text-xs text-slate-800 dark:text-zinc-200 leading-relaxed">
-                        {sc.ifCondition}
-                      </p>
-                    )}
-
-                    {sc.planAImage && (
-                      <button
-                        type="button"
-                        onClick={() => setPreviewImage(sc.planAImage!)}
-                        className="group relative block w-full overflow-hidden rounded-xl border border-emerald-500/20 bg-black/20 cursor-pointer"
-                      >
-                        <img
-                          src={sc.planAImage}
-                          alt="Plan A"
-                          className="w-full max-h-44 object-cover"
-                        />
-                        <span className="absolute bottom-2 end-2 inline-flex items-center gap-1 rounded-lg bg-black/65 px-2 py-1 text-[10px] text-white opacity-90 group-hover:opacity-100">
-                          <ZoomIn className="w-3 h-3" />
-                          {lang === 'en' ? 'Zoom' : 'بزرگ‌نمایی'}
-                        </span>
-                      </button>
-                    )}
-
-                    {(sc.entryPrice || sc.stopLoss || sc.takeProfit1 || sc.takeProfit2) && (
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1" dir="ltr">
-                        <div className="rounded-lg bg-white/80 dark:bg-[#0D0E12] border border-slate-200/70 dark:border-white/[0.06] px-2.5 py-1.5">
-                          <div className="text-[10px] text-slate-400">
-                            {lang === 'en' ? 'Entry' : 'نقطه ورود'}
-                          </div>
-                          <div className="font-mono-num text-xs font-bold text-slate-900 dark:text-zinc-100 tabular-nums">
-                            {sc.entryPrice ? `$${formatPrice(sc.entryPrice)}` : '—'}
-                          </div>
-                          {entryDist && (
-                            <div className="text-[10px] font-mono-num text-indigo-500">{entryDist}</div>
-                          )}
-                        </div>
-                        <div className="rounded-lg bg-white/80 dark:bg-[#0D0E12] border border-slate-200/70 dark:border-white/[0.06] px-2.5 py-1.5">
-                          <div className="text-[10px] text-slate-400">
-                            {lang === 'en' ? 'Stop Loss' : 'حد ضرر'}
-                          </div>
-                          <div className="font-mono-num text-xs font-bold text-rose-600 dark:text-rose-400 tabular-nums">
-                            {sc.stopLoss ? `$${formatPrice(sc.stopLoss)}` : '—'}
-                          </div>
-                        </div>
-                        <div className="rounded-lg bg-white/80 dark:bg-[#0D0E12] border border-slate-200/70 dark:border-white/[0.06] px-2.5 py-1.5">
-                          <div className="text-[10px] text-slate-400">
-                            {lang === 'en' ? 'TP 1' : 'تارگت ۱'}
-                          </div>
-                          <div className="font-mono-num text-xs font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                            {sc.takeProfit1 ? `$${formatPrice(sc.takeProfit1)}` : '—'}
-                          </div>
-                        </div>
-                        <div className="rounded-lg bg-white/80 dark:bg-[#0D0E12] border border-slate-200/70 dark:border-white/[0.06] px-2.5 py-1.5">
-                          <div className="text-[10px] text-slate-400">
-                            {lang === 'en' ? 'TP 2' : 'تارگت ۲'}
-                          </div>
-                          <div className="font-mono-num text-xs font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                            {sc.takeProfit2 ? `$${formatPrice(sc.takeProfit2)}` : '—'}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Plan B */}
-                  {(sc.planBTitle || sc.invalidationPrice || sc.elseCondition || sc.planBImage) && (
-                    <div className="rounded-xl bg-amber-500/[0.04] dark:bg-amber-500/[0.05] border border-amber-500/20 p-3 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-300">
-                          <ShieldAlert className="w-3.5 h-3.5" />
-                          {lang === 'en' ? 'Plan B' : 'پلن B'}
-                          {sc.planBTitle ? ` · ${sc.planBTitle}` : ''}
-                        </span>
-                        {sc.invalidationPrice && (
-                          <span className="font-mono-num text-[11px] font-bold text-rose-600 dark:text-rose-400" dir="ltr">
-                            ${formatPrice(sc.invalidationPrice)} {invDist ? `(${invDist})` : ''}
-                          </span>
-                        )}
-                      </div>
-                      {sc.elseCondition && (
-                        <p className="text-xs text-slate-700 dark:text-zinc-300 leading-relaxed">
-                          {sc.elseCondition}
-                        </p>
-                      )}
-                      {sc.planBImage && (
-                        <button
-                          type="button"
-                          onClick={() => setPreviewImage(sc.planBImage!)}
-                          className="group relative block w-full overflow-hidden rounded-xl border border-amber-500/20 bg-black/20 cursor-pointer"
-                        >
-                          <img
-                            src={sc.planBImage}
-                            alt="Plan B"
-                            className="w-full max-h-44 object-cover"
-                          />
-                          <span className="absolute bottom-2 end-2 inline-flex items-center gap-1 rounded-lg bg-black/65 px-2 py-1 text-[10px] text-white opacity-90 group-hover:opacity-100">
-                            <ZoomIn className="w-3 h-3" />
-                            {lang === 'en' ? 'Zoom' : 'بزرگ‌نمایی'}
-                          </span>
-                        </button>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Plan C */}
-                  {(sc.planCTitle || sc.planCPrice || sc.planCCondition || sc.planCImage) && (
-                    <div className="rounded-xl bg-sky-500/[0.04] dark:bg-sky-500/[0.05] border border-sky-500/20 p-3 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-700 dark:text-sky-300">
-                          <ShieldAlert className="w-3.5 h-3.5" />
-                          {lang === 'en' ? 'Plan C' : 'پلن C'}
-                          {sc.planCTitle ? ` · ${sc.planCTitle}` : ''}
-                        </span>
-                        {sc.planCPrice && (
-                          <span className="font-mono-num text-[11px] font-bold text-sky-600 dark:text-sky-300" dir="ltr">
-                            ${formatPrice(sc.planCPrice)}
-                          </span>
-                        )}
-                      </div>
-                      {sc.planCCondition && (
-                        <p className="text-xs text-slate-700 dark:text-zinc-300 leading-relaxed">
-                          {sc.planCCondition}
-                        </p>
-                      )}
-                      {sc.planCImage && (
-                        <button
-                          type="button"
-                          onClick={() => setPreviewImage(sc.planCImage!)}
-                          className="group relative block w-full overflow-hidden rounded-xl border border-sky-500/20 bg-black/20 cursor-pointer"
-                        >
-                          <img
-                            src={sc.planCImage}
-                            alt="Plan C"
-                            className="w-full max-h-44 object-cover"
-                          />
-                          <span className="absolute bottom-2 end-2 inline-flex items-center gap-1 rounded-lg bg-black/65 px-2 py-1 text-[10px] text-white opacity-90 group-hover:opacity-100">
-                            <ZoomIn className="w-3 h-3" />
-                            {lang === 'en' ? 'Zoom' : 'بزرگ‌نمایی'}
-                          </span>
-                        </button>
-                      )}
-                    </div>
-                  )}
+                    );
+                  })}
 
                   {/* Inline Condition Checklist */}
                   {sc.checklist.length > 0 && (
@@ -1122,20 +1311,15 @@ export default function TradeScenariosView({
           <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
             <div className="w-full max-w-4xl rounded-2xl bg-white dark:bg-[#141418] border border-slate-200 dark:border-white/[0.1] shadow-2xl overflow-hidden my-auto max-h-[92dvh] flex flex-col">
               <div className="flex items-center justify-between px-4 sm:px-5 py-3 border-b border-slate-200 dark:border-white/[0.08]">
-                <div className="flex items-center gap-2.5">
-                  <CoinBadge baseAsset={draft.symbol.replace(/USDT$/, '')} size="sm" />
-                  <div>
-                    <h2 className="text-sm sm:text-base font-bold text-slate-950 dark:text-[#F4F4F5]">
-                      {editingId
-                        ? lang === 'en'
-                          ? 'Edit Trade Scenario'
-                          : 'ویرایش سناریوی معاملاتی'
-                        : lang === 'en'
-                          ? 'New If–Then Trade Scenario'
-                          : 'ساخت سناریوی معاملاتی جدید'}
-                    </h2>
-                  </div>
-                </div>
+                <h2 className="text-sm sm:text-base font-bold text-slate-950 dark:text-[#F4F4F5]">
+                  {editingId
+                    ? lang === 'en'
+                      ? 'Edit Trade Scenario'
+                      : 'ویرایش سناریوی معاملاتی'
+                    : lang === 'en'
+                      ? 'New If–Then Trade Scenario'
+                      : 'ساخت سناریوی معاملاتی جدید'}
+                </h2>
                 <button
                   type="button"
                   onClick={() => setEditorOpen(false)}
@@ -1152,233 +1336,162 @@ export default function TradeScenariosView({
                   </div>
                 )}
 
-                {/* Row 1: Plan A (Label + Title + Image Upload on Right, Main Text on Left) */}
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-stretch">
-                  <div className="sm:col-span-4 rounded-2xl bg-emerald-500/[0.04] border border-emerald-500/25 p-2.5 space-y-2 flex flex-col justify-between">
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
-                          {lang === 'en' ? 'Plan A' : 'پلن A'}
-                        </span>
-                      </div>
-                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-zinc-300">
-                        {lang === 'en' ? 'Scenario Title' : 'عنوان سناریو'}
-                      </label>
-                      <input
-                        type="text"
-                        value={draft.title}
-                        onChange={(e) => setDraft((d) => ({ ...d, title: e.target.value }))}
-                        placeholder={
-                          lang === 'en'
-                            ? 'e.g. BTC Sweep -> Long'
-                            : 'مثلاً: ستاپ بیت‌کوین برای امروز'
-                        }
-                        className="w-full rounded-xl bg-white dark:bg-[#0D0E12] border border-slate-200 dark:border-white/[0.08] px-3 py-1.5 text-xs text-slate-900 dark:text-zinc-100"
-                      />
-                    </div>
+                {/* Dynamic Scenario Branches (Scenario A, B, C, D...) */}
+                {draft.branches.map((branch, idx) => {
+                  const theme = getBranchTheme(idx);
+                  const letter = String.fromCharCode(65 + idx);
+                  const placeholderTitle =
+                    idx === 0
+                      ? lang === 'en'
+                        ? 'e.g. BTC Sweep -> Long'
+                        : 'مثلاً: ستاپ بیت‌کوین برای امروز'
+                      : idx === 1
+                        ? lang === 'en'
+                          ? `Scenario ${letter} title...`
+                          : 'مثلاً: سناریوی جایگزین...'
+                        : lang === 'en'
+                          ? `Scenario ${letter} title...`
+                          : `مثلاً: سناریو ${letter}...`;
+                  const placeholderCondition =
+                    idx === 0
+                      ? lang === 'en'
+                        ? `Scenario ${letter} entry condition or explanation (paste image supported)...`
+                        : `شرط ورود یا شرح سناریو ${letter} را بنویسید (امکان Paste عکس هم فعال است)...`
+                      : idx === 1
+                        ? lang === 'en'
+                          ? `If Scenario A is invalidated, describe Scenario ${letter}...`
+                          : `اگر سناریو A نقض شد یا شرط جایگزین رخ داد، شرح سناریو ${letter} را بنویسید...`
+                        : lang === 'en'
+                          ? `Describe Scenario ${letter} condition or backup setup...`
+                          : `شرط و توضیح سناریو ${letter} را بنویسید (امکان Paste عکس هم فعال است)...`;
 
-                    <div className="pt-1">
-                      {draft.planAImage ? (
-                        <div className="relative rounded-xl overflow-hidden border border-emerald-500/30 bg-black/20">
-                          <img
-                            src={draft.planAImage}
-                            alt="Plan A"
-                            onClick={() => setPreviewImage(draft.planAImage)}
-                            className="w-full h-20 object-cover cursor-pointer"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setDraft((d) => ({ ...d, planAImage: '' }))}
-                            className="absolute top-1.5 end-1.5 w-5 h-5 rounded-full bg-black/75 text-white flex items-center justify-center hover:bg-rose-600 cursor-pointer"
-                            title={lang === 'en' ? 'Remove image' : 'حذف عکس'}
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </div>
-                      ) : (
-                        <label className="flex items-center justify-center gap-1.5 w-full py-1.5 px-2.5 rounded-xl border border-dashed border-emerald-500/40 bg-emerald-500/[0.05] hover:bg-emerald-500/[0.1] text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold cursor-pointer transition-colors">
-                          <ImagePlus className="w-3.5 h-3.5" />
-                          <span>{lang === 'en' ? 'Upload Image' : 'آپلود عکس پلن A'}</span>
+                  return (
+                    <div key={branch.id} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-stretch">
+                      <div
+                        className={`sm:col-span-4 rounded-2xl border p-2.5 space-y-2 flex flex-col justify-between ${theme.box}`}
+                      >
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className={`text-xs font-bold ${theme.title}`}>
+                              {lang === 'en' ? `Scenario ${letter}` : `سناریو ${letter}`}
+                            </span>
+                            {draft.branches.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveBranch(branch.id)}
+                                title={lang === 'en' ? `Remove Scenario ${letter}` : `حذف سناریو ${letter}`}
+                                aria-label={lang === 'en' ? `Remove Scenario ${letter}` : `حذف سناریو ${letter}`}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-medium text-rose-500 hover:bg-rose-500/12 transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>{lang === 'en' ? 'Remove' : 'حذف'}</span>
+                              </button>
+                            )}
+                          </div>
+                          <label className="block text-[11px] font-semibold text-slate-600 dark:text-zinc-300">
+                            {lang === 'en' ? 'Scenario Title' : 'عنوان سناریو'}
+                          </label>
                           <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              e.target.value = '';
-                              void handlePlanImageFile('planAImage', file);
-                            }}
+                            type="text"
+                            value={branch.title}
+                            onChange={(e) => updateBranchField(branch.id, 'title', e.target.value)}
+                            placeholder={placeholderTitle}
+                            className="w-full rounded-xl bg-white dark:bg-[#0D0E12] border border-slate-200 dark:border-white/[0.08] px-3 py-1.5 text-xs text-slate-900 dark:text-zinc-100"
                           />
-                        </label>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="sm:col-span-8 flex">
-                    <textarea
-                      rows={4}
-                      value={draft.ifCondition}
-                      onChange={(e) => setDraft((d) => ({ ...d, ifCondition: e.target.value }))}
-                      onPaste={(e) => handlePlanPaste('planAImage', e)}
-                      placeholder={
-                        lang === 'en'
-                          ? 'Plan A condition or scenario (you can also paste a chart image here)...'
-                          : 'شرط ورود یا شرح سناریوی پلن A را بنویسید (امکان Paste عکس هم فعال است)...'
-                      }
-                      className="w-full h-full min-h-[112px] rounded-2xl bg-emerald-500/[0.04] border border-emerald-500/25 p-3 text-xs leading-relaxed text-slate-900 dark:text-zinc-100"
-                    />
-                  </div>
-                </div>
-
-                {/* Row 2: Plan B (Label + Title + Image Upload on Right, Plan B Text on Left) */}
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-stretch">
-                  <div className="sm:col-span-4 rounded-2xl bg-amber-500/[0.04] border border-amber-500/20 p-2.5 space-y-2 flex flex-col justify-between">
-                    <div className="space-y-1.5">
-                      <div className="text-xs font-bold text-amber-700 dark:text-amber-300">
-                        {lang === 'en' ? 'Plan B' : 'پلن B'}
-                      </div>
-                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-zinc-300">
-                        {lang === 'en' ? 'Scenario Title' : 'عنوان سناریو'}
-                      </label>
-                      <input
-                        type="text"
-                        value={draft.planBTitle}
-                        onChange={(e) => setDraft((d) => ({ ...d, planBTitle: e.target.value }))}
-                        placeholder={
-                          lang === 'en'
-                            ? 'Plan B title...'
-                            : 'مثلاً: سناریوی جایگزین...'
-                        }
-                        className="w-full rounded-xl bg-white dark:bg-[#0D0E12] border border-slate-200 dark:border-white/[0.08] px-3 py-1.5 text-xs text-slate-900 dark:text-zinc-100"
-                      />
-                    </div>
-                    <div className="pt-1">
-                      {draft.planBImage ? (
-                        <div className="relative rounded-xl overflow-hidden border border-amber-500/30 bg-black/20">
-                          <img
-                            src={draft.planBImage}
-                            alt="Plan B"
-                            onClick={() => setPreviewImage(draft.planBImage)}
-                            className="w-full h-20 object-cover cursor-pointer"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setDraft((d) => ({ ...d, planBImage: '' }))}
-                            className="absolute top-1.5 end-1.5 w-5 h-5 rounded-full bg-black/75 text-white flex items-center justify-center hover:bg-rose-600 cursor-pointer"
-                            title={lang === 'en' ? 'Remove image' : 'حذف عکس'}
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
                         </div>
-                      ) : (
-                        <label className="flex items-center justify-center gap-1.5 w-full py-1.5 px-2.5 rounded-xl border border-dashed border-amber-500/40 bg-amber-500/[0.05] hover:bg-amber-500/[0.1] text-amber-700 dark:text-amber-300 text-[11px] font-semibold cursor-pointer transition-colors">
-                          <ImagePlus className="w-3.5 h-3.5" />
-                          <span>{lang === 'en' ? 'Upload Image' : 'آپلود عکس پلن B'}</span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              e.target.value = '';
-                              void handlePlanImageFile('planBImage', file);
-                            }}
-                          />
-                        </label>
-                      )}
-                    </div>
-                  </div>
 
-                  <div className="sm:col-span-8 flex">
-                    <textarea
-                      rows={4}
-                      value={draft.elseCondition}
-                      onChange={(e) => setDraft((d) => ({ ...d, elseCondition: e.target.value }))}
-                      onPaste={(e) => handlePlanPaste('planBImage', e)}
-                      placeholder={
-                        lang === 'en'
-                          ? 'Plan B condition or alternative setup...'
-                          : 'اگر پلن A نقض شد یا شرط جایگزین رخ داد، شرح پلن B را بنویسید...'
-                      }
-                      className="w-full h-full min-h-[112px] rounded-2xl bg-amber-500/[0.04] border border-amber-500/20 p-2.5 text-xs leading-relaxed text-slate-900 dark:text-zinc-100"
-                    />
-                  </div>
-                </div>
+                        <div className="pt-1 space-y-2">
+                          {branch.images.length > 0 && (
+                            <div
+                              className={`grid gap-1.5 ${
+                                branch.images.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
+                              }`}
+                            >
+                              {branch.images.map((imgUrl, imgIdx) => (
+                                <div
+                                  key={`${branch.id}-preview-${imgIdx}`}
+                                  className={`relative rounded-xl overflow-hidden border bg-black/20 ${theme.imgBorder}`}
+                                >
+                                  <img
+                                    src={imgUrl}
+                                    alt={`Scenario ${letter} #${imgIdx + 1}`}
+                                    onClick={() => setPreviewImage(imgUrl)}
+                                    className="w-full h-20 object-cover cursor-pointer"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveBranchImage(branch.id, imgIdx)}
+                                    className="absolute top-1.5 end-1.5 w-5 h-5 rounded-full bg-black/75 text-white flex items-center justify-center hover:bg-rose-600 cursor-pointer"
+                                    title={lang === 'en' ? 'Remove image' : 'حذف عکس'}
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
 
-                {/* Row 3: Plan C (Label + Title + Image Upload on Right, Plan C Text on Left) */}
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-stretch">
-                  <div className="sm:col-span-4 rounded-2xl bg-sky-500/[0.04] border border-sky-500/20 p-2.5 space-y-2 flex flex-col justify-between">
-                    <div className="space-y-1.5">
-                      <div className="text-xs font-bold text-sky-700 dark:text-sky-300">
-                        {lang === 'en' ? 'Plan C' : 'پلن C'}
-                      </div>
-                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-zinc-300">
-                        {lang === 'en' ? 'Scenario Title' : 'عنوان سناریو'}
-                      </label>
-                      <input
-                        type="text"
-                        value={draft.planCTitle}
-                        onChange={(e) => setDraft((d) => ({ ...d, planCTitle: e.target.value }))}
-                        placeholder={
-                          lang === 'en'
-                            ? 'Plan C title...'
-                            : 'مثلاً: سناریوی سوم...'
-                        }
-                        className="w-full rounded-xl bg-white dark:bg-[#0D0E12] border border-slate-200 dark:border-white/[0.08] px-3 py-1.5 text-xs text-slate-900 dark:text-zinc-100"
-                      />
-                    </div>
-                    <div className="pt-1">
-                      {draft.planCImage ? (
-                        <div className="relative rounded-xl overflow-hidden border border-sky-500/30 bg-black/20">
-                          <img
-                            src={draft.planCImage}
-                            alt="Plan C"
-                            onClick={() => setPreviewImage(draft.planCImage)}
-                            className="w-full h-20 object-cover cursor-pointer"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setDraft((d) => ({ ...d, planCImage: '' }))}
-                            className="absolute top-1.5 end-1.5 w-5 h-5 rounded-full bg-black/75 text-white flex items-center justify-center hover:bg-rose-600 cursor-pointer"
-                            title={lang === 'en' ? 'Remove image' : 'حذف عکس'}
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
+                          {branch.images.length < MAX_BRANCH_IMAGES && (
+                            <label
+                              className={`flex items-center justify-center gap-1.5 w-full py-1.5 px-2.5 rounded-xl border border-dashed text-[11px] font-semibold cursor-pointer transition-colors ${theme.upload}`}
+                            >
+                              <ImagePlus className="w-3.5 h-3.5" />
+                              <span>
+                                {branch.images.length > 0
+                                  ? lang === 'en'
+                                    ? `Add More Photos (${branch.images.length}/${MAX_BRANCH_IMAGES})`
+                                    : `افزودن عکس بیشتر (${branch.images.length}/${MAX_BRANCH_IMAGES})`
+                                  : lang === 'en'
+                                    ? `Upload Scenario ${letter} Photos`
+                                    : `آپلود عکس سناریو ${letter}`}
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                multiple
+                                className="hidden"
+                                onChange={(e) => {
+                                  const input = e.currentTarget;
+                                  const files = input.files ? Array.from(input.files) : [];
+                                  void handleBranchImageFiles(branch.id, files).finally(() => {
+                                    input.value = '';
+                                  });
+                                }}
+                              />
+                            </label>
+                          )}
                         </div>
-                      ) : (
-                        <label className="flex items-center justify-center gap-1.5 w-full py-1.5 px-2.5 rounded-xl border border-dashed border-sky-500/40 bg-sky-500/[0.05] hover:bg-sky-500/[0.1] text-sky-700 dark:text-sky-300 text-[11px] font-semibold cursor-pointer transition-colors">
-                          <ImagePlus className="w-3.5 h-3.5" />
-                          <span>{lang === 'en' ? 'Upload Image' : 'آپلود عکس پلن C'}</span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              e.target.value = '';
-                              void handlePlanImageFile('planCImage', file);
-                            }}
-                          />
-                        </label>
-                      )}
-                    </div>
-                  </div>
+                      </div>
 
-                  <div className="sm:col-span-8 flex">
-                    <textarea
-                      rows={3}
-                      value={draft.planCCondition}
-                      onChange={(e) => setDraft((d) => ({ ...d, planCCondition: e.target.value }))}
-                      onPaste={(e) => handlePlanPaste('planCImage', e)}
-                      placeholder={
-                        lang === 'en'
-                          ? 'Plan C condition or backup scenario...'
-                          : 'شرط و توضیح سناریوی پلن C را بنویسید...'
-                      }
-                      className="w-full h-full min-h-[88px] rounded-2xl bg-sky-500/[0.04] border border-sky-500/20 p-2.5 text-xs leading-relaxed text-slate-900 dark:text-zinc-100"
-                    />
-                  </div>
-                </div>
+                      <div className="sm:col-span-8 flex">
+                        <textarea
+                          rows={4}
+                          value={branch.condition}
+                          onChange={(e) => updateBranchField(branch.id, 'condition', e.target.value)}
+                          onPaste={(e) => handleBranchPaste(branch.id, e)}
+                          placeholder={placeholderCondition}
+                          className={`w-full h-full min-h-[112px] rounded-2xl border p-3 text-xs leading-relaxed text-slate-900 dark:text-zinc-100 ${theme.textArea}`}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {/* Add New Scenario Branch Button */}
+                {draft.branches.length < 12 && (
+                  <button
+                    type="button"
+                    onClick={handleAddBranch}
+                    className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-2xl border border-dashed border-indigo-500/45 bg-indigo-500/[0.06] hover:bg-indigo-500/[0.12] text-indigo-700 dark:text-indigo-300 text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>
+                      {lang === 'en'
+                        ? `Add New Scenario (Scenario ${String.fromCharCode(65 + draft.branches.length)})`
+                        : `افزودن سناریو جدید (سناریو ${String.fromCharCode(65 + draft.branches.length)})`}
+                    </span>
+                  </button>
+                )}
 
                 {/* Post-Trade Review Note */}
                 <div>

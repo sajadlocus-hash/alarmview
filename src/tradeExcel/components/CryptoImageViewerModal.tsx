@@ -21,6 +21,7 @@ import {
 } from '../utils/cryptoCalcShared';
 import { compressImageFile } from '../utils/cryptoImageStorage';
 import { AppLang, CRYPTO_LABELS } from '../utils/cryptoI18n';
+import { isInsideTelegramMiniApp } from '../utils/telegramWebApp';
 import { formatSignedUsd } from '../utils/tradeCalculations';
 
 interface CryptoImageViewerModalProps {
@@ -40,9 +41,66 @@ interface CryptoImageViewerModalProps {
   }) => Promise<{ ok: boolean; error?: string; detail?: string }>;
 }
 
-async function dataUrlToImageBlob(dataUrl: string): Promise<Blob> {
-  const res = await fetch(dataUrl);
-  return res.blob();
+function dataUrlToBlobSync(dataUrl: string): Blob | null {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) return null;
+  const header = dataUrl.slice(0, commaIdx);
+  const base64 = dataUrl.slice(commaIdx + 1);
+  const mimeMatch = /^data:([^;]+);base64$/i.exec(header);
+  const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+  try {
+    const binary = window.atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: mime });
+  } catch {
+    return null;
+  }
+}
+
+async function prepareCompactTelegramDataUrl(dataUrl: string): Promise<string> {
+  // Keep already-compact JPEGs as-is; re-encode WebP/PNG/oversized images to compact JPEG (<450KB)
+  const isCompactJpeg =
+    /^data:image\/jpe?g;base64,/i.test(dataUrl) && dataUrl.length < 560_000;
+  if (isCompactJpeg) return dataUrl;
+
+  return new Promise<string>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 1440;
+      let width = img.naturalWidth || img.width || 1280;
+      let height = img.naturalHeight || img.height || 720;
+      if (width > maxDim || height > maxDim) {
+        if (width >= height) {
+          height = Math.round((height * maxDim) / width);
+          width = maxDim;
+        } else {
+          width = Math.round((width * maxDim) / height);
+          height = maxDim;
+        }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(dataUrl);
+        return;
+      }
+      ctx.fillStyle = '#0b0d12';
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(img, 0, 0, width, height);
+      try {
+        resolve(canvas.toDataURL('image/jpeg', 0.86));
+      } catch {
+        resolve(dataUrl);
+      }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
 }
 
 async function ensurePngBlob(blob: Blob, dataUrl: string): Promise<Blob> {
@@ -224,12 +282,18 @@ export function CryptoImageViewerModal({
   const safeCoin = (row.coin || 'position').replace(/[^a-zA-Z0-9_-]+/g, '-');
 
   const triggerDownload = (dataUrl: string, filename: string) => {
+    const blob = dataUrlToBlobSync(dataUrl);
+    const href = blob ? URL.createObjectURL(blob) : dataUrl;
     const a = document.createElement('a');
-    a.href = dataUrl;
+    a.href = href;
     a.download = filename;
+    a.rel = 'noopener';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
+    if (blob) {
+      window.setTimeout(() => URL.revokeObjectURL(href), 10_000);
+    }
     showShareStatus('ok', t.viewerDownloaded);
   };
 
@@ -246,8 +310,8 @@ export function CryptoImageViewerModal({
   const handleCopyImage = async () => {
     if (!currentImg) return;
     try {
-      const rawBlob = await dataUrlToImageBlob(currentImg.dataUrl);
-      if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
+      const rawBlob = dataUrlToBlobSync(currentImg.dataUrl);
+      if (!rawBlob || typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
         handleDownloadImage();
         return;
       }
@@ -261,10 +325,44 @@ export function CryptoImageViewerModal({
     }
   };
 
+  const handleSendToTelegram = async () => {
+    if (!currentImg || !onShareTelegramPhoto || sendingTelegram) return;
+    setSendingTelegram(true);
+    try {
+      const compactDataUrl = await prepareCompactTelegramDataUrl(currentImg.dataUrl);
+      const sideText = row.side === 'Long' ? t.sideLong : row.side === 'Short' ? t.sideShort : '';
+      const lines = [
+        `#${positionNumber}${sideText ? ` · ${sideText}` : ''}`,
+        rr !== null ? `R:R: 1:${rr.toFixed(2)}` : '',
+        pnl !== null ? `${t.netPnlShort} ${formatSignedUsd(pnl)}` : '',
+        notesDraft.trim() ? notesDraft.trim().slice(0, 350) : '',
+      ].filter(Boolean);
+
+      const res = await onShareTelegramPhoto({
+        dataUrl: compactDataUrl,
+        caption: lines.join('\n'),
+        coin: row.coin || undefined,
+        mode: excelMode,
+      });
+      if (res.ok) {
+        showShareStatus('ok', t.viewerTelegramSent);
+      } else {
+        showShareStatus('err', res.error || t.viewerTelegramFailed);
+      }
+    } catch {
+      showShareStatus('err', t.viewerTelegramFailed);
+    } finally {
+      setSendingTelegram(false);
+    }
+  };
+
   const handleShareImage = async () => {
     if (!currentImg) return;
+    // Decode synchronously so navigator.share keeps user-gesture activation on iOS/Android/WebView
+    const rawBlob = dataUrlToBlobSync(currentImg.dataUrl);
+    if (!rawBlob) return;
+
     try {
-      const rawBlob = await dataUrlToImageBlob(currentImg.dataUrl);
       const ext = rawBlob.type === 'image/png' ? 'png' : rawBlob.type === 'image/webp' ? 'webp' : 'jpg';
       const file = new File([rawBlob], `${safeCoin}-pos-${positionNumber}.${ext}`, {
         type: rawBlob.type || 'image/jpeg',
@@ -297,8 +395,14 @@ export function CryptoImageViewerModal({
       if (err instanceof DOMException && err.name === 'AbortError') return;
     }
 
+    // Inside Telegram Mini App, native WebView blocks clipboard image writes & <a download>.
+    // Send directly to the user's Telegram chat so Share works seamlessly in 1 tap.
+    if (isInsideTelegramMiniApp() && onShareTelegramPhoto) {
+      await handleSendToTelegram();
+      return;
+    }
+
     try {
-      const rawBlob = await dataUrlToImageBlob(currentImg.dataUrl);
       if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
         const pngBlob = await ensurePngBlob(rawBlob, currentImg.dataUrl);
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
@@ -311,36 +415,6 @@ export function CryptoImageViewerModal({
       // Fallback to direct download below
     }
     handleDownloadImage();
-  };
-
-  const handleSendToTelegram = async () => {
-    if (!currentImg || !onShareTelegramPhoto || sendingTelegram) return;
-    setSendingTelegram(true);
-    try {
-      const sideText = row.side === 'Long' ? t.sideLong : row.side === 'Short' ? t.sideShort : '';
-      const lines = [
-        `#${positionNumber}${sideText ? ` · ${sideText}` : ''}`,
-        rr !== null ? `R:R: 1:${rr.toFixed(2)}` : '',
-        pnl !== null ? `${t.netPnlShort} ${formatSignedUsd(pnl)}` : '',
-        notesDraft.trim() ? notesDraft.trim().slice(0, 350) : '',
-      ].filter(Boolean);
-
-      const res = await onShareTelegramPhoto({
-        dataUrl: currentImg.dataUrl,
-        caption: lines.join('\n'),
-        coin: row.coin || undefined,
-        mode: excelMode,
-      });
-      if (res.ok) {
-        showShareStatus('ok', t.viewerTelegramSent);
-      } else {
-        showShareStatus('err', res.error || t.viewerTelegramFailed);
-      }
-    } catch {
-      showShareStatus('err', t.viewerTelegramFailed);
-    } finally {
-      setSendingTelegram(false);
-    }
   };
 
   return (
@@ -418,7 +492,7 @@ export function CryptoImageViewerModal({
                   onUpdateNotes(row.id, notesDraft);
                 }
                 onClose();
-                onEditFullPosition(row);
+                onEditFullPosition({ ...row, notes: notesDraft });
               }}
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-zinc-200 bg-white dark:bg-[#1A1A20] border border-slate-200 dark:border-[#2E2E36] hover:bg-slate-100 dark:hover:bg-[#23232B] rounded-md transition-colors cursor-pointer"
             >

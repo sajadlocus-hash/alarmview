@@ -1454,9 +1454,11 @@ export function CoinDetailsDrawer({
         {/* Intraday Changes Grid Only (7d / 30d / 90d / 1y removed) */}
         <div className="space-y-2">
           <div className="flex items-baseline gap-2">
-            <h3 className="text-sm font-semibold text-slate-950 dark:text-[#F4F4F5]">Changes</h3>
+            <h3 className="text-sm font-semibold text-slate-950 dark:text-[#F4F4F5]">
+              {lang === 'fa' ? 'تغییرات قیمت' : 'Changes'}
+            </h3>
             <span className="text-xs text-slate-500 dark:text-[#8E8E93]">
-              ({chartQuoteMode === 'BTC' ? 'BTC pair' : 'USDT'})
+              ({chartQuoteMode === 'BTC' ? (lang === 'fa' ? 'جفت BTC' : 'BTC pair') : 'USDT'})
             </span>
           </div>
 

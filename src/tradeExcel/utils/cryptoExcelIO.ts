@@ -11,6 +11,7 @@ import {
   computeCryptoPositionSize,
   computeCryptoRealizedPnl,
   computeCryptoRR,
+  getEffectiveCryptoStatus,
 } from './cryptoCalcShared';
 import { AppLang, CRYPTO_LABELS } from './cryptoI18n';
 import {
@@ -78,6 +79,7 @@ function parseOptNum(val: unknown): number | null {
   const cleaned = String(val)
     .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
     .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u2212\u2013\u2014]/g, '-')
     .replace(/[٫,٬]/g, (ch) => (ch === '٫' ? '.' : ''))
     .replace(/[$,x%\s]/gi, '')
     .trim();
@@ -224,15 +226,119 @@ function buildHeaders(
   ];
 }
 
+export interface SheetExportOptions {
+  hideAmounts?: boolean;
+}
+
+export interface TradeExcelStatsSummary {
+  totalTrades: number;
+  openCount: number;
+  winCount: number;
+  lossCount: number;
+  beCount: number;
+  closedCount: number;
+  winRate: number;
+  netPnl: number;
+  roiPct: number | null;
+  recentSymbols: string[];
+}
+
+export interface TradeExcelWorkbookArtifact {
+  blob: Blob;
+  file: File;
+  filename: string;
+  base64: string;
+}
+
+export interface TradeExcelCsvArtifact {
+  blob: Blob;
+  file: File;
+  filename: string;
+  text: string;
+}
+
+export function downloadBlobSafe(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 4000);
+}
+
+function uint8ArrayToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const sub = bytes.subarray(i, i + chunkSize);
+    parts.push(String.fromCharCode(...sub));
+  }
+  return btoa(parts.join(''));
+}
+
+export function computeTradeExcelStats(
+  rows: CryptoTradeRow[],
+  initialBalance = 0
+): TradeExcelStatsSummary {
+  let openCount = 0;
+  let winCount = 0;
+  let lossCount = 0;
+  let beCount = 0;
+  let netPnl = 0;
+  const symbolSet = new Set<string>();
+
+  for (const row of rows) {
+    const eff = getEffectiveCryptoStatus(row);
+    if (eff === 'Win') winCount += 1;
+    else if (eff === 'Loss') lossCount += 1;
+    else if (eff === 'BE') beCount += 1;
+    else openCount += 1;
+
+    netPnl += computeCryptoRealizedPnl(row) ?? 0;
+    const coin = row.coin?.trim().toUpperCase();
+    if (coin) symbolSet.add(coin);
+  }
+
+  const closedCount = winCount + lossCount + beCount;
+  const decidedCount = winCount + lossCount;
+  const winRate = decidedCount > 0 ? (winCount / decidedCount) * 100 : 0;
+  const roiPct = initialBalance > 0 ? (netPnl / initialBalance) * 100 : null;
+
+  return {
+    totalTrades: rows.length,
+    openCount,
+    winCount,
+    lossCount,
+    beCount,
+    closedCount,
+    winRate,
+    netPnl,
+    roiPct,
+    recentSymbols: Array.from(symbolSet).slice(-8).reverse(),
+  };
+}
+
 function rowsToSheetMatrix(
   rows: CryptoTradeRow[],
   checklistItems: ChecklistItemConfig[],
-  lang: AppLang
+  lang: AppLang,
+  options: SheetExportOptions = {}
 ): (string | number)[][] {
+  const hideAmounts = Boolean(options.hideAmounts);
   const headers = buildHeaders(checklistItems, lang);
   const t = CRYPTO_LABELS[lang];
   const monthList = lang === 'fa' ? PERSIAN_MONTHS : ENGLISH_MONTHS;
   const data: (string | number)[][] = [headers];
+  const maskIf = (val: string | number | null | undefined): string | number => {
+    if (hideAmounts) return val !== null && val !== undefined && val !== '' ? '***' : '';
+    return val ?? '';
+  };
+
   rows.forEach((row, idx) => {
     const partialStats = computeCryptoPartialStats(row);
     const size = partialStats.originalSize ?? computeCryptoPositionSize(row);
@@ -281,62 +387,73 @@ function rowsToSheetMatrix(
       row.touches ?? '',
       row.strategy || '',
       sideText,
-      row.entryPrice ?? '',
-      row.margin ?? '',
+      maskIf(row.entryPrice),
+      maskIf(row.margin),
       row.leverage ?? '',
-      size !== null ? Number(size.toFixed(2)) : '',
+      maskIf(size !== null ? Number(size.toFixed(2)) : ''),
       orderTypeText,
       row.timeframe || '',
-      row.fee ?? '',
+      maskIf(row.fee),
       row.mindset || '',
       ...checklistItems.map((item) =>
         confirmToText(getRowConfirmation(row, item.id), lang)
       ),
-      row.stopLoss ?? '',
-      row.takeProfit ?? '',
+      maskIf(row.stopLoss),
+      maskIf(row.takeProfit),
       rr !== null ? Number(rr.toFixed(2)) : '',
-      row.exitPrice ?? '',
+      maskIf(row.exitPrice),
       partialStats.closedPct > 0 ? Number(partialStats.closedPct.toFixed(1)) : '',
       Number(partialStats.remainingPct.toFixed(1)),
-      partialStats.remainingSize !== null
-        ? Number(partialStats.remainingSize.toFixed(2))
-        : '',
+      maskIf(
+        partialStats.remainingSize !== null
+          ? Number(partialStats.remainingSize.toFixed(2))
+          : ''
+      ),
       statusText,
-      pnl !== null ? Number(pnl.toFixed(2)) : '',
+      maskIf(pnl !== null ? Number(pnl.toFixed(2)) : ''),
       row.notes ?? '',
     ]);
   });
   return data;
 }
 
-export async function exportCryptoTradesToXlsx(
+export async function buildCryptoTradesXlsxArtifact(
   rows: CryptoTradeRow[],
   filename = 'trade-excel.xlsx',
   sheetTitle = 'Trade Excel',
   checklistItems: ChecklistItemConfig[] = DEFAULT_CHECKLIST_ITEMS,
-  lang: AppLang = 'en'
-): Promise<void> {
+  lang: AppLang = 'en',
+  options: SheetExportOptions = {}
+): Promise<TradeExcelWorkbookArtifact> {
   const XLSX = await import('xlsx');
   const safeSheetName =
     sheetTitle.replace(/[\\/?*[\]:]/g, '').slice(0, 31) || 'Trade Excel';
   const headers = buildHeaders(checklistItems, lang);
-  const matrix = rowsToSheetMatrix(rows, checklistItems, lang);
+  const matrix = rowsToSheetMatrix(rows, checklistItems, lang, options);
   const ws = XLSX.utils.aoa_to_sheet(matrix);
   ws['!cols'] = headers.map((h) => ({
     wch: Math.max(10, Math.min(28, h.length + 4)),
   }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, safeSheetName);
-  XLSX.writeFile(wb, filename);
+  const outArray = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
+  const bytes = new Uint8Array(outArray);
+  const mime =
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  const blob = new Blob([bytes], { type: mime });
+  const file = new File([blob], filename, { type: mime });
+  const base64 = uint8ArrayToBase64(bytes);
+  return { blob, file, filename, base64 };
 }
 
-export function exportCryptoTradesToCsv(
+export function buildCryptoTradesCsvArtifact(
   rows: CryptoTradeRow[],
   filename = 'trade-excel.csv',
   checklistItems: ChecklistItemConfig[] = DEFAULT_CHECKLIST_ITEMS,
-  lang: AppLang = 'en'
-): void {
-  const matrix = rowsToSheetMatrix(rows, checklistItems, lang);
+  lang: AppLang = 'en',
+  options: SheetExportOptions = {}
+): TradeExcelCsvArtifact {
+  const matrix = rowsToSheetMatrix(rows, checklistItems, lang, options);
   const csvBody = matrix
     .map((line) =>
       line
@@ -351,17 +468,125 @@ export function exportCryptoTradesToCsv(
     )
     .join('\r\n');
 
-  const blob = new Blob([`\uFEFF${csvBody}`], {
+  const text = `\uFEFF${csvBody}`;
+  const blob = new Blob([text], {
     type: 'text/csv;charset=utf-8;',
   });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  const file = new File([blob], filename, { type: 'text/csv;charset=utf-8;' });
+  return { blob, file, filename, text };
+}
+
+export function buildTradeExcelShareText(params: {
+  rows: CryptoTradeRow[];
+  modeLabel: string;
+  initialBalance: number;
+  lang: AppLang;
+  hideAmounts?: boolean;
+}): string {
+  const { rows, modeLabel, initialBalance, lang, hideAmounts = false } = params;
+  const isFa = lang === 'fa';
+  const stats = computeTradeExcelStats(rows, initialBalance);
+  const signedPnl = `${stats.netPnl >= 0 ? '+' : '-'}$${Math.abs(stats.netPnl).toFixed(2)}`;
+  const roiStr =
+    stats.roiPct !== null
+      ? `${stats.roiPct >= 0 ? '+' : ''}${stats.roiPct.toFixed(1)}%`
+      : '';
+
+  const lines: string[] = [];
+  if (isFa) {
+    lines.push(`📊 گزارش اکسل ترید — ${modeLabel}`);
+    lines.push(
+      `• تعداد کل: ${stats.totalTrades}  |  باز: ${stats.openCount}  |  سود: ${stats.winCount}  |  ضرر: ${stats.lossCount}${stats.beCount > 0 ? `  |  سر به سر: ${stats.beCount}` : ''}`
+    );
+    lines.push(`• وین‌ریت: ${stats.winRate.toFixed(1)}%`);
+    if (!hideAmounts) {
+      lines.push(
+        `• سود / ضرر خالص: ${signedPnl}${roiStr ? ` (${roiStr})` : ''}`
+      );
+    }
+  } else {
+    lines.push(`📊 Trade Excel Report — ${modeLabel}`);
+    lines.push(
+      `• Trades: ${stats.totalTrades}  |  Open: ${stats.openCount}  |  Win: ${stats.winCount}  |  Loss: ${stats.lossCount}${stats.beCount > 0 ? `  |  BE: ${stats.beCount}` : ''}`
+    );
+    lines.push(`• Win Rate: ${stats.winRate.toFixed(1)}%`);
+    if (!hideAmounts) {
+      lines.push(`• Net PnL: ${signedPnl}${roiStr ? ` (${roiStr})` : ''}`);
+    }
+  }
+
+  const recent = rows.slice(-10).reverse();
+  if (recent.length > 0) {
+    lines.push('');
+    lines.push(isFa ? 'آخرین پوزیشن‌ها:' : 'Recent Positions:');
+    for (const r of recent) {
+      const rr = computeCryptoRR(r);
+      const pnl = computeCryptoRealizedPnl(r);
+      const sideBadge = r.side === 'Long' ? '🟢 Long' : r.side === 'Short' ? '🔴 Short' : '';
+      const coin = r.coin || 'CRYPTO';
+      const lev = r.leverage ? ` ${r.leverage}x` : '';
+      const rrText = rr !== null ? ` · R:R 1:${rr.toFixed(2)}` : '';
+      const status =
+        r.status === 'Win'
+          ? isFa
+            ? 'سود'
+            : 'Win'
+          : r.status === 'Loss'
+            ? isFa
+              ? 'ضرر'
+              : 'Loss'
+            : r.status === 'BE'
+              ? isFa
+                ? 'BE'
+                : 'BE'
+              : isFa
+                ? 'باز'
+                : 'Open';
+      const pnlText =
+        !hideAmounts && pnl !== null
+          ? ` (${pnl >= 0 ? '+' : '-'}$${Math.abs(pnl).toFixed(2)})`
+          : '';
+      lines.push(`• ${coin} ${sideBadge}${lev} · ${status}${rrText}${pnlText}`);
+    }
+  }
+
+  return lines.join('\n');
+}
+
+export async function exportCryptoTradesToXlsx(
+  rows: CryptoTradeRow[],
+  filename = 'trade-excel.xlsx',
+  sheetTitle = 'Trade Excel',
+  checklistItems: ChecklistItemConfig[] = DEFAULT_CHECKLIST_ITEMS,
+  lang: AppLang = 'en',
+  options: SheetExportOptions = {}
+): Promise<void> {
+  const artifact = await buildCryptoTradesXlsxArtifact(
+    rows,
+    filename,
+    sheetTitle,
+    checklistItems,
+    lang,
+    options
+  );
+  downloadBlobSafe(artifact.blob, artifact.filename);
+}
+
+export function exportCryptoTradesToCsv(
+  rows: CryptoTradeRow[],
+  filename = 'trade-excel.csv',
+  checklistItems: ChecklistItemConfig[] = DEFAULT_CHECKLIST_ITEMS,
+  lang: AppLang = 'en',
+  options: SheetExportOptions = {}
+): void {
+  const artifact = buildCryptoTradesCsvArtifact(
+    rows,
+    filename,
+    checklistItems,
+    lang,
+    options
+  );
+  downloadBlobSafe(artifact.blob, artifact.filename);
 }
 
 export async function importCryptoTradesFromFile(

@@ -24,6 +24,7 @@ import {
   computeCryptoPartialStats,
   computeCryptoRealizedPnl,
   computeCryptoRR,
+  getEffectiveCryptoStatus,
 } from '../utils/cryptoCalcShared';
 import { AppLang, CRYPTO_LABELS } from '../utils/cryptoI18n';
 import {
@@ -49,6 +50,7 @@ interface CryptoTradeCardsViewProps {
   onOpenEdit: (row: CryptoTradeRow) => void;
   onOpenViewer: (rowId: string) => void;
   onOpenPnlCard: (row: CryptoTradeRow) => void;
+  onShareRow?: (row: CryptoTradeRow) => void;
   onDuplicateRow: (id: string) => void;
   onDeleteRow: (id: string) => void;
   onOpenCoinChart?: (coin: string) => void;
@@ -65,6 +67,7 @@ export const CryptoTradeCardsView = memo(function CryptoTradeCardsView({
   onOpenEdit,
   onOpenViewer,
   onOpenPnlCard,
+  onShareRow,
   onDuplicateRow,
   onDeleteRow,
   onOpenCoinChart,
@@ -147,21 +150,22 @@ export const CryptoTradeCardsView = memo(function CryptoTradeCardsView({
             const noteText = row.notes?.trim() ?? '';
             const { dateParts, timeStr } = formatDateStr(row);
 
+            const effectiveStatus = getEffectiveCryptoStatus(row, pnl);
             const statusLabel =
-              row.status === 'Win'
+              effectiveStatus === 'Win'
                 ? t.statusWin
-                : row.status === 'Loss'
+                : effectiveStatus === 'Loss'
                   ? t.statusLoss
-                  : row.status === 'BE'
+                  : effectiveStatus === 'BE'
                     ? t.statusBEShort
                     : t.statusOpen;
 
             const statusCls =
-              row.status === 'Win'
+              effectiveStatus === 'Win'
                 ? 'text-emerald-700 dark:text-emerald-400'
-                : row.status === 'Loss'
+                : effectiveStatus === 'Loss'
                   ? 'text-rose-700 dark:text-rose-400'
-                  : row.status === 'BE'
+                  : effectiveStatus === 'BE'
                     ? 'text-amber-600 dark:text-amber-400'
                     : 'text-indigo-600 dark:text-indigo-400';
 
@@ -609,6 +613,17 @@ export const CryptoTradeCardsView = memo(function CryptoTradeCardsView({
 
                 {/* 5. Card Footer Actions */}
                 <div className="pt-2 border-t border-slate-100 dark:border-white/[0.06] flex items-center justify-end gap-2 text-xs">
+                  {onShareRow && (
+                    <button
+                      type="button"
+                      onClick={() => onShareRow(row)}
+                      title={t.shareBtn}
+                      className="h-8 px-2.5 inline-flex items-center gap-1 rounded-full border border-indigo-300/80 dark:border-indigo-400/30 bg-indigo-50/85 dark:bg-indigo-500/10 text-indigo-700 dark:text-indigo-200 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Share2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => onOpenPnlCard(row)}

@@ -1,6 +1,6 @@
 import { ChecklistItemConfig } from './cryptoTrade';
 
-export type ExcelMode = 'live' | 'backtest' | 'forward';
+export type ExcelMode = 'live' | 'backtest' | 'forward' | 'prop';
 
 export type SheetTab = 'crypto' | 'analytics' | 'calculator' | 'settings';
 

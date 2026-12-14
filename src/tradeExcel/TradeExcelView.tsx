@@ -4,10 +4,13 @@ import type { AppLanguage, AppTheme } from '../../shared/types';
 import { CryptoTradeSheet } from './components/CryptoTradeSheet';
 import { SheetTabsBar } from './components/SheetTabsBar';
 import { TopBar } from './components/TopBar';
+import type { ShareScope } from './components/TradeExcelShareModal';
 import { CryptoTradeRow } from './types/cryptoTrade';
 import { ExcelMode, SheetTab, WorkbookSettings } from './types/trade';
 import { computeCryptoRealizedPnl } from './utils/cryptoCalcShared';
 import {
+  buildCryptoTradesXlsxArtifact,
+  computeTradeExcelStats,
   exportCryptoTradesToXlsx,
   importCryptoTradesFromFile,
 } from './utils/cryptoExcelIO';
@@ -38,11 +41,17 @@ const TradeExcelSettingsSheet = lazyWithRetry(() =>
     default: m.TradeExcelSettingsSheet,
   }))
 );
+const TradeExcelShareModal = lazyWithRetry(() =>
+  import('./components/TradeExcelShareModal').then((m) => ({
+    default: m.TradeExcelShareModal,
+  }))
+);
 
 const MODE_STORAGE_KEYS: Record<ExcelMode, string> = {
   live: 'excel_crypto_rows_v2',
   backtest: 'excel_crypto_backtest_v1',
   forward: 'excel_crypto_forward_v1',
+  prop: 'excel_crypto_prop_v1',
 };
 
 const STORAGE_MODE_KEY = 'excel_trade_mode_v1';
@@ -81,13 +90,19 @@ function loadInitialRowsByMode(
     live: loadInitialRowsForMode('live', userScopeKey),
     backtest: loadInitialRowsForMode('backtest', userScopeKey),
     forward: loadInitialRowsForMode('forward', userScopeKey),
+    prop: loadInitialRowsForMode('prop', userScopeKey),
   };
 }
 
 function loadInitialMode(userScopeKey: string): ExcelMode {
   try {
     const saved = localStorage.getItem(getActiveModeStorageKey(userScopeKey));
-    if (saved === 'backtest' || saved === 'forward' || saved === 'live') {
+    if (
+      saved === 'backtest' ||
+      saved === 'forward' ||
+      saved === 'prop' ||
+      saved === 'live'
+    ) {
       return saved;
     }
     return 'live';
@@ -117,6 +132,10 @@ function parseSettingsObject(rawObj: unknown): WorkbookSettings {
         typeof byMode.forward === 'number'
           ? byMode.forward
           : DEFAULT_SETTINGS.initialBalanceByMode.forward,
+      prop:
+        typeof byMode.prop === 'number'
+          ? byMode.prop
+          : DEFAULT_SETTINGS.initialBalanceByMode.prop,
     },
     defaultRiskPercent:
       typeof parsed.defaultRiskPercent === 'number'
@@ -154,9 +173,33 @@ function buildTradeExcelSyncPayload(
       live: mapRows(rowsByMode.live),
       backtest: mapRows(rowsByMode.backtest),
       forward: mapRows(rowsByMode.forward),
+      prop: mapRows(rowsByMode.prop),
     },
     settings,
   };
+}
+
+function buildTradeExcelSyncSignature(
+  excelMode: ExcelMode,
+  rowsByMode: Record<ExcelMode, CryptoTradeRow[]>,
+  settings: WorkbookSettings
+): string {
+  const imageManifest = {
+    live: rowsByMode.live.map((r) => [r.id, ...(r.images ?? []).map((i) => i.id)]),
+    backtest: rowsByMode.backtest.map((r) => [
+      r.id,
+      ...(r.images ?? []).map((i) => i.id),
+    ]),
+    forward: rowsByMode.forward.map((r) => [
+      r.id,
+      ...(r.images ?? []).map((i) => i.id),
+    ]),
+    prop: rowsByMode.prop.map((r) => [r.id, ...(r.images ?? []).map((i) => i.id)]),
+  };
+  return JSON.stringify({
+    payload: buildTradeExcelSyncPayload(excelMode, rowsByMode, settings, true),
+    imageManifest,
+  });
 }
 
 export interface TradeExcelTelegramSummary {
@@ -182,6 +225,20 @@ interface TradeExcelViewProps {
   onSendTelegramSummary?: (
     summary: TradeExcelTelegramSummary
   ) => Promise<{ ok: boolean; error?: string }>;
+  onSendTelegramExcel?: (payload: {
+    base64: string;
+    filename: string;
+    mode?: string;
+    totalTrades?: number;
+    openCount?: number;
+    winCount?: number;
+    lossCount?: number;
+    beCount?: number;
+    netPnl?: number;
+    initialBalance?: number;
+    hideAmounts?: boolean;
+    recentSymbols?: string[];
+  }) => Promise<{ ok: boolean; error?: string; detail?: string }>;
   onShareTelegramPhoto?: (payload: {
     dataUrl: string;
     caption?: string;
@@ -199,48 +256,59 @@ export default function TradeExcelView({
   onToggleTheme,
   onOpenCoinChart,
   onSendTelegramSummary,
+  onSendTelegramExcel,
   onShareTelegramPhoto,
 }: TradeExcelViewProps) {
-  const [excelMode, setExcelMode] = useState<ExcelMode>(() =>
-    loadInitialMode(userScopeKey)
-  );
+  const [initialBoot] = useState(() => {
+    const mode = loadInitialMode(userScopeKey);
+    const rows = loadInitialRowsByMode(userScopeKey);
+    const cfg = loadInitialSettings(userScopeKey);
+    return {
+      mode,
+      rows,
+      cfg,
+      syncSig: buildTradeExcelSyncSignature(mode, rows, cfg),
+    };
+  });
+  const [excelMode, setExcelMode] = useState<ExcelMode>(initialBoot.mode);
   const [rowsByMode, setRowsByMode] = useState<
     Record<ExcelMode, CryptoTradeRow[]>
-  >(() => loadInitialRowsByMode(userScopeKey));
-  const [settings, setSettings] = useState<WorkbookSettings>(() =>
-    loadInitialSettings(userScopeKey)
-  );
+  >(initialBoot.rows);
+  const [settings, setSettings] = useState<WorkbookSettings>(initialBoot.cfg);
   const [activeSheet, setActiveSheet] = useState<SheetTab>('crypto');
   const [isFullscreen, setIsFullscreen] = useState<boolean>(getFullscreenState);
   const [sendingTelegram, setSendingTelegram] = useState<boolean>(false);
+  const [shareModalState, setShareModalState] = useState<{
+    open: boolean;
+    initialScope: ShareScope;
+    filteredRows?: CryptoTradeRow[];
+    selectedRows?: CryptoTradeRow[];
+  }>({ open: false, initialScope: 'all' });
+
+  const authHeadersRef = useRef(authHeaders);
+  authHeadersRef.current = authHeaders;
 
   const idbHydratedRef = useRef<Record<ExcelMode, boolean>>({
     live: false,
     backtest: false,
     forward: false,
+    prop: false,
   });
   const userMutatedModesRef = useRef<Record<ExcelMode, boolean>>({
     live: false,
     backtest: false,
     forward: false,
+    prop: false,
   });
   const serverHydratedRef = useRef<boolean>(false);
-  const lastSyncedJsonRef = useRef<string>(
-    JSON.stringify(
-      buildTradeExcelSyncPayload(
-        loadInitialMode(userScopeKey),
-        loadInitialRowsByMode(userScopeKey),
-        loadInitialSettings(userScopeKey),
-        true
-      )
-    )
-  );
+  const lastSyncedJsonRef = useRef<string>(initialBoot.syncSig);
   const lastPersistedLsRef = useRef<
     Record<ExcelMode, CryptoTradeRow[] | null>
   >({
     live: null,
     backtest: null,
     forward: null,
+    prop: null,
   });
   const lastPersistedIdbRef = useRef<
     Record<ExcelMode, CryptoTradeRow[] | null>
@@ -248,12 +316,13 @@ export default function TradeExcelView({
     live: null,
     backtest: null,
     forward: null,
+    prop: null,
   });
 
   // Hydrate full rows from per-user IndexedDB and isolated backend database (/api/trade-excel)
   useEffect(() => {
     let active = true;
-    const modes: ExcelMode[] = ['live', 'backtest', 'forward'];
+    const modes: ExcelMode[] = ['live', 'backtest', 'forward', 'prop'];
     serverHydratedRef.current = false;
 
     const idbPromise = Promise.all(
@@ -261,7 +330,7 @@ export default function TradeExcelView({
     );
     const serverPromise = fetch('/api/trade-excel', {
       cache: 'no-store',
-      headers: authHeaders(),
+      headers: authHeadersRef.current(),
     })
       .then(async (res) => {
         if (!res.ok) return null;
@@ -283,24 +352,27 @@ export default function TradeExcelView({
         const anyUserMutated =
           userMutatedModesRef.current.live ||
           userMutatedModesRef.current.backtest ||
-          userMutatedModesRef.current.forward;
+          userMutatedModesRef.current.forward ||
+          userMutatedModesRef.current.prop;
 
         const idbMap: Record<ExcelMode, CryptoTradeRow[] | null> = {
           live: idbResults[0],
           backtest: idbResults[1],
           forward: idbResults[2],
+          prop: idbResults[3],
         };
 
         if (serverData && !anyUserMutated) {
           const nextMode: ExcelMode =
             serverData.excelMode === 'backtest' ||
             serverData.excelMode === 'forward' ||
+            serverData.excelMode === 'prop' ||
             serverData.excelMode === 'live'
               ? serverData.excelMode
               : 'live';
           const nextSettings = serverData.settings
             ? parseSettingsObject(serverData.settings)
-            : settings;
+            : initialBoot.cfg;
 
           const mergeWithIdbImages = (
             mode: ExcelMode,
@@ -315,8 +387,10 @@ export default function TradeExcelView({
                 .map((r) => [r.id, r.images])
             );
             if (imgById.size === 0) return base;
+            // Only fill in IDB images when the server row omitted `images` (legacy/light sync);
+            // preserve intentionally emptied `images: []`.
             return base.map((r) =>
-              (!r.images || r.images.length === 0) && imgById.has(r.id)
+              !Array.isArray(r.images) && imgById.has(r.id)
                 ? { ...r, images: imgById.get(r.id) }
                 : r
             );
@@ -327,19 +401,17 @@ export default function TradeExcelView({
             live: mergeWithIdbImages('live', srvRbm.live),
             backtest: mergeWithIdbImages('backtest', srvRbm.backtest),
             forward: mergeWithIdbImages('forward', srvRbm.forward),
+            prop: mergeWithIdbImages('prop', srvRbm.prop),
           };
 
           modes.forEach((m) => {
             idbHydratedRef.current[m] = true;
           });
 
-          lastSyncedJsonRef.current = JSON.stringify(
-            buildTradeExcelSyncPayload(
-              nextMode,
-              mergedRowsByMode,
-              nextSettings,
-              true
-            )
+          lastSyncedJsonRef.current = buildTradeExcelSyncSignature(
+            nextMode,
+            mergedRowsByMode,
+            nextSettings
           );
           setExcelMode(nextMode);
           setSettings(nextSettings);
@@ -370,7 +442,7 @@ export default function TradeExcelView({
     return () => {
       active = false;
     };
-  }, [authHeaders, userScopeKey]);
+  }, [userScopeKey]);
 
   // Track fullscreen changes
   useEffect(() => {
@@ -403,7 +475,7 @@ export default function TradeExcelView({
 
   // Persist dirty mode rows independently (debounced 180ms) to IndexedDB + localStorage
   useEffect(() => {
-    const modes: ExcelMode[] = ['live', 'backtest', 'forward'];
+    const modes: ExcelMode[] = ['live', 'backtest', 'forward', 'prop'];
     const timer = window.setTimeout(() => {
       modes.forEach((mode) => {
         const modeRows = rowsByMode[mode];
@@ -435,47 +507,50 @@ export default function TradeExcelView({
   // Debounced per-user server database sync (/api/trade-excel)
   useEffect(() => {
     if (!serverHydratedRef.current) return;
-    const lightPayload = buildTradeExcelSyncPayload(
-      excelMode,
-      rowsByMode,
-      settings,
-      true
-    );
-    const lightSig = JSON.stringify(lightPayload);
-    if (lightSig === lastSyncedJsonRef.current) return;
 
     const timer = window.setTimeout(() => {
+      const syncSig = buildTradeExcelSyncSignature(
+        excelMode,
+        rowsByMode,
+        settings
+      );
+      if (syncSig === lastSyncedJsonRef.current) return;
+
       const fullPayload = buildTradeExcelSyncPayload(
         excelMode,
         rowsByMode,
         settings,
         false
       );
+      const lightPayload = {
+        ...buildTradeExcelSyncPayload(excelMode, rowsByMode, settings, true),
+        preserveExistingImages: true,
+      };
       void (async () => {
         try {
           let res = await fetch('/api/trade-excel', {
             method: 'PUT',
-            headers: authHeaders({ 'Content-Type': 'application/json' }),
+            headers: authHeadersRef.current({ 'Content-Type': 'application/json' }),
             body: JSON.stringify(fullPayload),
           });
           if (res.status === 413) {
             res = await fetch('/api/trade-excel', {
               method: 'PUT',
-              headers: authHeaders({ 'Content-Type': 'application/json' }),
+              headers: authHeadersRef.current({ 'Content-Type': 'application/json' }),
               body: JSON.stringify(lightPayload),
             });
           }
           if (res.ok) {
-            lastSyncedJsonRef.current = lightSig;
+            lastSyncedJsonRef.current = syncSig;
           }
         } catch {
           // Local storage / IDB already holds latest copy
         }
       })();
-    }, 450);
+    }, 600);
 
     return () => window.clearTimeout(timer);
-  }, [authHeaders, excelMode, rowsByMode, settings]);
+  }, [excelMode, rowsByMode, settings]);
 
   const activeRows = rowsByMode[excelMode];
 
@@ -484,6 +559,7 @@ export default function TradeExcelView({
       live: rowsByMode.live.length,
       backtest: rowsByMode.backtest.length,
       forward: rowsByMode.forward.length,
+      prop: rowsByMode.prop.length,
     }),
     [rowsByMode]
   );
@@ -603,13 +679,17 @@ export default function TradeExcelView({
         ? 'trade-excel.xlsx'
         : excelMode === 'backtest'
           ? 'backtest-trades.xlsx'
-          : 'forward-test-trades.xlsx';
+          : excelMode === 'forward'
+            ? 'forward-test-trades.xlsx'
+            : 'prop-trades.xlsx';
     const sheetTitle =
       excelMode === 'live'
         ? CRYPTO_LABELS[lang].modeLive
         : excelMode === 'backtest'
           ? CRYPTO_LABELS[lang].modeBacktest
-          : CRYPTO_LABELS[lang].modeForward;
+          : excelMode === 'forward'
+            ? CRYPTO_LABELS[lang].modeForward
+            : CRYPTO_LABELS[lang].modeProp;
     void exportCryptoTradesToXlsx(
       activeRows,
       filename,
@@ -639,34 +719,65 @@ export default function TradeExcelView({
     }
   };
 
-  const handleSendTelegramSummary = async () => {
-    if (!onSendTelegramSummary || sendingTelegram) return;
+  const handleQuickSendTelegramExcel = async () => {
+    if (sendingTelegram) return;
+    if (!onSendTelegramExcel && !onSendTelegramSummary) return;
     setSendingTelegram(true);
     try {
-      let openCount = 0;
-      let winCount = 0;
-      let lossCount = 0;
-      let beCount = 0;
-      const symbolSet = new Set<string>();
-      for (const row of activeRows) {
-        if (row.status === 'Win') winCount += 1;
-        else if (row.status === 'Loss') lossCount += 1;
-        else if (row.status === 'BE') beCount += 1;
-        else openCount += 1;
-        const sym = row.coin?.trim().toUpperCase();
-        if (sym) symbolSet.add(sym);
+      const stats = computeTradeExcelStats(
+        activeRows,
+        settings.initialBalanceByMode[excelMode]
+      );
+      if (onSendTelegramExcel && activeRows.length > 0) {
+        const filename =
+          excelMode === 'live'
+            ? 'trade-excel.xlsx'
+            : excelMode === 'backtest'
+              ? 'backtest-trades.xlsx'
+              : excelMode === 'forward'
+                ? 'forward-test-trades.xlsx'
+                : 'prop-trades.xlsx';
+        const sheetTitle =
+          excelMode === 'live'
+            ? CRYPTO_LABELS[lang].modeLive
+            : excelMode === 'backtest'
+              ? CRYPTO_LABELS[lang].modeBacktest
+              : excelMode === 'forward'
+                ? CRYPTO_LABELS[lang].modeForward
+                : CRYPTO_LABELS[lang].modeProp;
+        const artifact = await buildCryptoTradesXlsxArtifact(
+          activeRows,
+          filename,
+          sheetTitle,
+          settings.checklistItems,
+          lang
+        );
+        await onSendTelegramExcel({
+          base64: artifact.base64,
+          filename: artifact.filename,
+          mode: excelMode,
+          totalTrades: stats.totalTrades,
+          openCount: stats.openCount,
+          winCount: stats.winCount,
+          lossCount: stats.lossCount,
+          beCount: stats.beCount,
+          netPnl: stats.netPnl,
+          initialBalance: settings.initialBalanceByMode[excelMode],
+          recentSymbols: stats.recentSymbols,
+        });
+      } else if (onSendTelegramSummary) {
+        await onSendTelegramSummary({
+          mode: excelMode,
+          totalTrades: stats.totalTrades,
+          openCount: stats.openCount,
+          winCount: stats.winCount,
+          lossCount: stats.lossCount,
+          beCount: stats.beCount,
+          netPnl: stats.netPnl,
+          initialBalance: settings.initialBalanceByMode[excelMode],
+          recentSymbols: stats.recentSymbols,
+        });
       }
-      await onSendTelegramSummary({
-        mode: excelMode,
-        totalTrades: activeRows.length,
-        openCount,
-        winCount,
-        lossCount,
-        beCount,
-        netPnl: cryptoTotalPnl,
-        initialBalance: settings.initialBalanceByMode[excelMode],
-        recentSymbols: Array.from(symbolSet).slice(-6).reverse(),
-      });
     } finally {
       setSendingTelegram(false);
     }
@@ -677,9 +788,12 @@ export default function TradeExcelView({
       <TopBar
         onSelectSheet={setActiveSheet}
         onExportXlsx={handleExportActiveXlsx}
+        onOpenShare={() =>
+          setShareModalState({ open: true, initialScope: 'all' })
+        }
         onSendTelegram={
-          onSendTelegramSummary
-            ? () => void handleSendTelegramSummary()
+          onSendTelegramExcel || onSendTelegramSummary
+            ? () => void handleQuickSendTelegramExcel()
             : undefined
         }
         sendingTelegram={sendingTelegram}
@@ -707,6 +821,15 @@ export default function TradeExcelView({
           onResetSample={handleResetCryptoSample}
           onOpenCoinChart={onOpenCoinChart}
           onShareTelegramPhoto={onShareTelegramPhoto}
+          onOpenShareRows={(subset, scope, filteredList) =>
+            setShareModalState({
+              open: true,
+              initialScope: scope,
+              selectedRows: scope === 'selected' ? subset : undefined,
+              filteredRows: filteredList ?? (scope === 'filtered' ? subset : undefined),
+            })
+          }
+          userScopeKey={userScopeKey}
           lang={lang}
         />
       )}
@@ -745,6 +868,24 @@ export default function TradeExcelView({
             onUpdateSettings={handleUpdateSettings}
             onImportFile={handleImportCryptoFile}
             onResetSample={handleResetCryptoSample}
+          />
+        )}
+        {shareModalState.open && (
+          <TradeExcelShareModal
+            isOpen={shareModalState.open}
+            onClose={() =>
+              setShareModalState((prev) => ({ ...prev, open: false }))
+            }
+            excelMode={excelMode}
+            allRows={activeRows}
+            filteredRows={shareModalState.filteredRows ?? activeRows}
+            selectedRows={shareModalState.selectedRows ?? []}
+            initialScope={shareModalState.initialScope}
+            initialBalance={settings.initialBalanceByMode[excelMode]}
+            checklistItems={settings.checklistItems}
+            lang={lang}
+            onSendTelegramSummary={onSendTelegramSummary}
+            onSendTelegramExcel={onSendTelegramExcel}
           />
         )}
       </Suspense>

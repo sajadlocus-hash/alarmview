@@ -31,17 +31,21 @@ import type {
   TradingSessionsState,
 } from '../../shared/types';
 
+import { normalizeUserScopeKey } from '../lib/scopedStorage';
+
 interface TradingSessionsViewProps {
   lang: AppLanguage;
+  userScopeKey?: string;
   authHeaders: (extra?: Record<string, string>) => Record<string, string>;
   telegramStatus: TelegramStatus | null;
 }
 
-let sessionsStateCache: TradingSessionsState | null = null;
+const sessionsStateCache = new Map<string, TradingSessionsState>();
 
 function createFallbackSessionsState(): TradingSessionsState {
   return {
     timezoneMode: 'tehran',
+    includeWeekends: true,
     sessionNotes: { sydney: '', tokyo: '', london: '', new_york: '' },
     sessionChecklists: { sydney: [], tokyo: [], london: [], new_york: [] },
     alertOnOpen: { sydney: false, tokyo: false, london: false, new_york: false },
@@ -66,12 +70,17 @@ function formatAlertClockBeforeOpen(openDisplayMin: number, leadMinutes: number)
 
 export default function TradingSessionsView({
   lang,
+  userScopeKey,
   authHeaders,
   telegramStatus,
 }: TradingSessionsViewProps) {
+  const scopeKey = normalizeUserScopeKey(userScopeKey);
+  const authHeadersRef = useRef(authHeaders);
+  authHeadersRef.current = authHeaders;
+
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [state, setState] = useState<TradingSessionsState>(
-    () => sessionsStateCache ?? createFallbackSessionsState(),
+    () => sessionsStateCache.get(scopeKey) ?? createFallbackSessionsState(),
   );
   const [selectedSessionId, setSelectedSessionId] = useState<TradingSessionId>('london');
   const [alarmModalOpen, setAlarmModalOpen] = useState(false);
@@ -112,21 +121,21 @@ export default function TradingSessionsView({
       const seqAtStart = mutationSeqRef.current;
       try {
         const res = await fetch('/api/sessions', {
-          headers: authHeaders(),
+          headers: authHeadersRef.current(),
           signal,
         });
         if (!res.ok || signal?.aborted) return;
         const data = (await res.json()) as TradingSessionsState;
         // Never overwrite local optimistic mutations that occurred while GET was in-flight
         if (mutationSeqRef.current !== seqAtStart) return;
-        sessionsStateCache = data;
+        sessionsStateCache.set(scopeKey, data);
         stateRef.current = data;
         setState(data);
       } catch {
         // Ignore abort/transient errors while retaining cache
       }
     },
-    [authHeaders],
+    [scopeKey],
   );
 
   useEffect(() => {
@@ -144,6 +153,7 @@ export default function TradingSessionsView({
   }, []);
 
   const timezoneMode: SessionTimezoneMode = state.timezoneMode ?? 'tehran';
+  const includeWeekends = state.includeWeekends ?? true;
 
   const displayTimeZone = useMemo(() => {
     if (timezoneMode === 'tehran') return 'Asia/Tehran';
@@ -176,10 +186,10 @@ export default function TradingSessionsView({
         cfg.closeHour,
         cfg.closeMinute,
         displayOffsetMin,
-        true,
+        !includeWeekends,
       ),
     }));
-  }, [displayOffsetMin, nowDate]);
+  }, [displayOffsetMin, includeWeekends, nowDate]);
 
   const nyseCashStatus = useMemo(
     () =>
@@ -212,14 +222,14 @@ export default function TradingSessionsView({
       const seq = ++mutationSeqRef.current;
       const { next, patch } = updater(stateRef.current);
       stateRef.current = next;
-      sessionsStateCache = next;
+      sessionsStateCache.set(scopeKey, next);
       setState(next);
 
       const run = async () => {
         try {
           const res = await fetch('/api/sessions', {
             method: 'PATCH',
-            headers: authHeaders({ 'Content-Type': 'application/json' }),
+            headers: authHeadersRef.current({ 'Content-Type': 'application/json' }),
             body: JSON.stringify(patch),
           });
           if (!res.ok) {
@@ -236,7 +246,7 @@ export default function TradingSessionsView({
           }
           const updated = (await res.json()) as TradingSessionsState;
           if (seq === mutationSeqRef.current) {
-            sessionsStateCache = updated;
+            sessionsStateCache.set(scopeKey, updated);
             stateRef.current = updated;
             setState(updated);
           }
@@ -256,7 +266,7 @@ export default function TradingSessionsView({
       patchQueueRef.current = patchQueueRef.current.then(run, run);
       return patchQueueRef.current;
     },
-    [authHeaders, lang],
+    [lang, scopeKey],
   );
 
   const handleTimezoneModeChange = (mode: SessionTimezoneMode) => {
@@ -264,6 +274,17 @@ export default function TradingSessionsView({
       next: { ...cur, timezoneMode: mode },
       patch: { timezoneMode: mode },
     }));
+  };
+
+  const handleToggleIncludeWeekends = () => {
+    setAlarmFeedback(null);
+    void commitSessionsMutation((cur) => {
+      const nextVal = !(cur.includeWeekends ?? true);
+      return {
+        next: { ...cur, includeWeekends: nextVal },
+        patch: { includeWeekends: nextVal },
+      };
+    });
   };
 
   const handleToggleAlertOnOpen = (sessionId: TradingSessionId) => {
@@ -513,19 +534,70 @@ export default function TradingSessionsView({
         </div>
       </header>
 
-      {/* Weekend Notice Banner when all TradFi/FX sessions are on Sat-Sun closure */}
-      {computedSessions.every((s) => s.status.isWeekend) && (
-        <div className="rounded-2xl bg-amber-500/[0.08] border border-amber-500/25 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="font-semibold text-amber-800 dark:text-amber-200">
-            {lang === 'en'
-              ? 'Weekend Closure (Sat–Sun) · Global FX & Equity sessions reopen Monday'
-              : 'تعطیلی آخر هفته (شنبه و یکشنبه) · سشن‌های جهانی فارکس و بورس از دوشنبه بازگشایی می‌شوند'}
+      {/* Weekend Notice Banner when global FX/Equity markets are in Sat-Sun closure */}
+      {computedSessions.some((s) => s.status.isCalendarWeekend) && (
+        <div
+          className={`rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs ${
+            includeWeekends
+              ? 'bg-emerald-500/[0.07] border-emerald-500/25'
+              : 'bg-amber-500/[0.08] border-amber-500/25'
+          }`}
+        >
+          <div className="space-y-0.5 min-w-0">
+            <div
+              className={`font-semibold ${
+                includeWeekends
+                  ? 'text-emerald-800 dark:text-emerald-200'
+                  : 'text-amber-800 dark:text-amber-200'
+              }`}
+            >
+              {includeWeekends
+                ? lang === 'en'
+                  ? 'Weekend Market Closure · 24/7 Session Alarms Active'
+                  : 'بازار جهانی در تعطیلات آخر هفته · آلارم‌ها در حالت ۲۴/۷ فعال هستند'
+                : lang === 'en'
+                  ? 'Weekend Closure (Sat–Sun) · Alarms Paused Until Monday'
+                  : 'تعطیلی آخر هفته (شنبه و یکشنبه) · آلارم‌ها تا دوشنبه متوقف هستند'}
+            </div>
+            <div
+              className={`text-[11px] ${
+                includeWeekends
+                  ? 'text-emerald-700/90 dark:text-emerald-300/85'
+                  : 'text-amber-700/90 dark:text-amber-300/85'
+              }`}
+            >
+              {includeWeekends
+                ? lang === 'en'
+                  ? 'Scheduled alarms continue firing on schedule through Saturday, Sunday & closed markets.'
+                  : 'آلارم‌های سشن در روزهای تعطیل و بسته بودن بازار نیز سر ساعت ارسال می‌شوند و قطع نمی‌گردند.'
+                : lang === 'en'
+                  ? 'Turn on 24/7 Weekend Alarms if you want session alerts on Saturday & Sunday too.'
+                  : 'برای دریافت آلارم در روزهای تعطیل و آخر هفته، گزینه «آلارم ۲۴/۷ در بازار تعطیل» را روشن کنید.'}
+            </div>
           </div>
-          <span className="text-[11px] text-amber-700/90 dark:text-amber-300/85">
-            {lang === 'en'
-              ? 'Scheduled alarms remain armed · Crypto trades 24/7'
-              : 'آلارم‌های فعال برای بازگشایی دوشنبه آماده هستند · بازار کریپتو ۲۴/۷ باز است'}
-          </span>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={includeWeekends}
+            onClick={handleToggleIncludeWeekends}
+            className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+              includeWeekends
+                ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-700 dark:text-[#6EE7B7]'
+                : 'bg-amber-500/15 border-amber-500/45 text-amber-800 dark:text-amber-200 hover:bg-amber-500/20'
+            }`}
+          >
+            <BellRing className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {includeWeekends
+                ? lang === 'en'
+                  ? '24/7 Weekend Alarms: ON'
+                  : 'آلارم در بازار تعطیل: فعال'
+                : lang === 'en'
+                  ? '24/7 Weekend Alarms: OFF'
+                  : 'آلارم در بازار تعطیل: خاموش'}
+            </span>
+          </button>
         </div>
       )}
 
@@ -551,16 +623,24 @@ export default function TradingSessionsView({
           const ledPct = status.isActive ? status.progressPct : closedReadinessPct;
 
           const stubStatusLabel = status.isActive
-            ? lang === 'en'
-              ? 'OPEN'
-              : 'باز'
+            ? status.isCalendarWeekend
+              ? lang === 'en'
+                ? 'OPEN · 24/7'
+                : 'باز · ۲۴/۷'
+              : lang === 'en'
+                ? 'OPEN'
+                : 'باز'
             : status.isWeekend
               ? lang === 'en'
                 ? 'WEEKEND'
                 : 'تعطیل'
-              : lang === 'en'
-                ? 'CLOSED'
-                : 'بسته';
+              : status.isCalendarWeekend
+                ? lang === 'en'
+                  ? '24/7 ARMED'
+                  : 'تعطیل · ۲۴/۷'
+                : lang === 'en'
+                  ? 'CLOSED'
+                  : 'بسته';
 
           return (
             <TicketCard
@@ -797,6 +877,45 @@ export default function TradingSessionsView({
                     <>
                       <BellOff className="w-3.5 h-3.5 shrink-0" />
                       <span>{lang === 'en' ? 'Off' : 'غیرفعال'}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {/* Row 1b: Keep Alarms Active on Closed Market / Weekends (24/7 Mode) */}
+              <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-slate-200/80 dark:border-[#272338]">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-slate-900 dark:text-[#F4F4F5]">
+                    {lang === 'en'
+                      ? 'Keep alarms active when market is closed (Weekends)'
+                      : 'فعال بودن آلارم در بازار تعطیل (شنبه و یکشنبه)'}
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-[#8E8A9E] mt-0.5">
+                    {lang === 'en'
+                      ? 'Continue sending session alerts 7 days a week without pausing on weekends.'
+                      : 'حتی در روزهای تعطیل و بسته بودن بازار نیز آلارم‌ها قطع نشوند و سر ساعت ارسال شوند.'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={includeWeekends}
+                  onClick={handleToggleIncludeWeekends}
+                  className={`shrink-0 min-w-[104px] justify-center inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                    includeWeekends
+                      ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-700 dark:text-[#6EE7B7]'
+                      : 'border-slate-300 dark:border-[#3A3550] text-slate-600 dark:text-[#9892AD] hover:text-slate-950 dark:hover:text-white'
+                  }`}
+                >
+                  {includeWeekends ? (
+                    <>
+                      <BellRing className="w-3.5 h-3.5 shrink-0" />
+                      <span>{lang === 'en' ? '24/7 On' : 'فعال ۲۴/۷'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <BellOff className="w-3.5 h-3.5 shrink-0" />
+                      <span>{lang === 'en' ? 'Mon–Fri' : 'فقط کاری'}</span>
                     </>
                   )}
                 </button>

@@ -39,8 +39,11 @@ import {
   type TicketTone,
 } from './TicketCard';
 
+import { normalizeUserScopeKey } from '../lib/scopedStorage';
+
 interface MacroNewsViewProps {
   lang: AppLanguage;
+  userScopeKey?: string;
   authHeaders: (extra?: Record<string, string>) => Record<string, string>;
   telegramStatus: TelegramStatus | null;
 }
@@ -184,7 +187,7 @@ function computeIndicatorBarPercent(id: string, valueDisplay: string): number {
 }
 
 let macroDashboardCache: MacroDashboardResponse | null = null;
-let macroAlarmsCache: MacroNewsAlarmsState | null = null;
+const macroAlarmsCache = new Map<string, MacroNewsAlarmsState>();
 
 type MacroAlarmsPatchPayload = Partial<MacroNewsAlarmsState> & {
   clearEventOverrideId?: string;
@@ -198,15 +201,20 @@ type CalendarFilterMode = 'today_upcoming' | 'all' | 'key_macro';
 
 function MacroNewsView({
   lang,
+  userScopeKey,
   authHeaders,
   telegramStatus,
 }: MacroNewsViewProps) {
   const isFa = lang === 'fa';
+  const scopeKey = normalizeUserScopeKey(userScopeKey);
+  const authHeadersRef = useRef(authHeaders);
+  authHeadersRef.current = authHeaders;
+
   const [data, setData] = useState<MacroDashboardResponse | null>(
     () => macroDashboardCache,
   );
   const [alarmsState, setAlarmsState] = useState<MacroNewsAlarmsState>(
-    () => macroAlarmsCache ?? DEFAULT_MACRO_ALARMS_STATE,
+    () => macroAlarmsCache.get(scopeKey) ?? DEFAULT_MACRO_ALARMS_STATE,
   );
   const [loading, setLoading] = useState(() => macroDashboardCache === null);
   const [refreshing, setRefreshing] = useState(false);
@@ -248,7 +256,7 @@ function MacroNewsView({
       }
       try {
         const res = await fetch(`/api/news${forceFresh ? '?fresh=1' : ''}`, {
-          headers: authHeaders(),
+          headers: authHeadersRef.current(),
           signal,
         });
         if (signal?.aborted) return;
@@ -286,25 +294,25 @@ function MacroNewsView({
         }
       }
     },
-    [authHeaders, isFa],
+    [isFa],
   );
 
   const loadMacroAlarms = useCallback(
     async (signal?: AbortSignal) => {
       try {
         const res = await fetch('/api/news/alarms', {
-          headers: authHeaders(),
+          headers: authHeadersRef.current(),
           signal,
         });
         if (!res.ok || signal?.aborted) return;
         const json = (await res.json()) as MacroNewsAlarmsState;
-        macroAlarmsCache = json;
+        macroAlarmsCache.set(scopeKey, json);
         setAlarmsState(json);
       } catch {
         // Keep defaults/cache
       }
     },
-    [authHeaders],
+    [scopeKey],
   );
 
   useEffect(() => {
@@ -330,7 +338,7 @@ function MacroNewsView({
       const seq = ++mutationSeqRef.current;
       setAlarmsState((prev) => {
         const next = optimisticUpdater(prev);
-        macroAlarmsCache = next;
+        macroAlarmsCache.set(scopeKey, next);
         return next;
       });
 
@@ -338,13 +346,13 @@ function MacroNewsView({
         try {
           const res = await fetch('/api/news/alarms', {
             method: 'PATCH',
-            headers: authHeaders({ 'Content-Type': 'application/json' }),
+            headers: authHeadersRef.current({ 'Content-Type': 'application/json' }),
             body: JSON.stringify(payload),
           });
           if (!res.ok) return;
           const saved = (await res.json()) as MacroNewsAlarmsState;
           if (mutationSeqRef.current === seq) {
-            macroAlarmsCache = saved;
+            macroAlarmsCache.set(scopeKey, saved);
             setAlarmsState(saved);
           }
         } catch {
@@ -355,7 +363,7 @@ function MacroNewsView({
       const nextTask = patchQueueRef.current.then(run, run);
       patchQueueRef.current = nextTask.catch(() => {});
     },
-    [authHeaders],
+    [scopeKey],
   );
 
   const tzMode = alarmsState.timezoneMode;

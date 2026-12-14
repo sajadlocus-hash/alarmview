@@ -233,9 +233,10 @@ export function formatCountdownMs(diffMs: number, lang: AppLanguage): string {
 export function isSessionOpenNow(
   now: Date,
   def: Pick<SessionDefinition, 'timeZone' | 'openHour' | 'openMinute' | 'closeHour' | 'closeMinute'>,
+  weekdayOnly = true,
 ): boolean {
   const p = getTimePartsInZone(now, def.timeZone);
-  if (p.weekdayIndex === 0 || p.weekdayIndex === 6) return false;
+  if (weekdayOnly && (p.weekdayIndex === 0 || p.weekdayIndex === 6)) return false;
   const nowMin = p.hour * 60 + p.minute;
   const openMin = def.openHour * 60 + def.openMinute;
   const closeMin = def.closeHour * 60 + def.closeMinute;
@@ -258,6 +259,7 @@ function formatDateKeyWithOffsetDays(
 export interface ComputedWindowStatus {
   isActive: boolean;
   isWeekend: boolean;
+  isCalendarWeekend: boolean;
   localClockStr: string;
   localDateKey: string;
   localWeekday: number;
@@ -296,8 +298,9 @@ export function computeWindowStatus(
   const displayEndMin = ((closeSrcMin + diffOffset) % 1440 + 1440) % 1440;
   const displayWindowStr = `${formatHm(displayStartMin)} – ${formatHm(displayEndMin)}`;
 
-  const isWeekday = !weekdayOnly || (src.weekdayIndex >= 1 && src.weekdayIndex <= 5);
-  const isWeekend = weekdayOnly && (src.weekdayIndex === 0 || src.weekdayIndex === 6);
+  const isCalendarWeekend = src.weekdayIndex === 0 || src.weekdayIndex === 6;
+  const isWeekday = !weekdayOnly || !isCalendarWeekend;
+  const isWeekend = weekdayOnly && isCalendarWeekend;
   const isWithinDayWindow = nowSrcSec >= openSrcSec && nowSrcSec < closeSrcSec;
   const isActive = !isWeekend && isWithinDayWindow;
 
@@ -345,6 +348,7 @@ export function computeWindowStatus(
   return {
     isActive,
     isWeekend,
+    isCalendarWeekend,
     localClockStr: formatHms(src.hour, src.minute, src.second),
     localDateKey,
     localWeekday: src.weekdayIndex,

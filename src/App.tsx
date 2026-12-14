@@ -32,7 +32,7 @@ import CoinBadge from './components/CoinBadge';
 import PreferencesControls from './components/PreferencesControls';
 import TradingChart from './components/TradingChart';
 import WatchlistPanel from './components/WatchlistPanel';
-import { playAlarmSound } from './lib/alarmSounds';
+import { playAlarmSound, setAlarmSoundScopeKey } from './lib/alarmSounds';
 import {
   formatCompactVolume,
   formatPrice,
@@ -40,6 +40,7 @@ import {
 } from './lib/format';
 import { getTranslations } from './lib/i18n';
 import { LazyErrorBoundary, lazyWithRetry } from './lib/lazyWithRetry';
+import { buildScopedStorageKey } from './lib/scopedStorage';
 import type { TradeExcelTelegramSummary } from './tradeExcel/TradeExcelView';
 import {
   getFullscreenState,
@@ -148,9 +149,11 @@ const PREF_THEME_KEY = 'alarmview_theme';
 const WORKSPACE_TOKEN_KEY = 'alarmview_workspace_token';
 const NOTIF_SEEN_AT_KEY = 'alarmview_notif_seen_at';
 
-function readStoredNotifSeenAt(): number {
+function readStoredNotifSeenAt(userScopeKey?: string): number {
   try {
-    const raw = window.localStorage.getItem(NOTIF_SEEN_AT_KEY);
+    const raw = window.localStorage.getItem(
+      buildScopedStorageKey(NOTIF_SEEN_AT_KEY, userScopeKey),
+    );
     const num = raw ? Number(raw) : 0;
     return Number.isFinite(num) && num > 0 ? num : 0;
   } catch {
@@ -337,8 +340,8 @@ export default function App() {
 
   const [alarms, setAlarms] = useState<PriceAlarm[]>([]);
   const [logs, setLogs] = useState<NotificationLog[]>([]);
-  const [lastSeenNotifAt, setLastSeenNotifAt] = useState<number>(
-    readStoredNotifSeenAt,
+  const [lastSeenNotifAt, setLastSeenNotifAt] = useState<number>(() =>
+    readStoredNotifSeenAt(userScopeKey),
   );
   const [telegramStatus, setTelegramStatus] = useState<TelegramStatus | null>(
     null,
@@ -1082,6 +1085,11 @@ export default function App() {
     };
   }, [fetchTelegramStatus, authUser?.chatId]);
 
+  useEffect(() => {
+    setAlarmSoundScopeKey(userScopeKey);
+    setLastSeenNotifAt(readStoredNotifSeenAt(userScopeKey));
+  }, [userScopeKey]);
+
   const prevUserScopeRef = useRef<string>(userScopeKey);
   useEffect(() => {
     if (prevUserScopeRef.current === userScopeKey) return;
@@ -1103,7 +1111,7 @@ export default function App() {
     if (!authChecked) return;
 
     void fetchPreferences();
-    void fetchTickers(activeTabRef.current === 'alarms');
+    void fetchTickers(false);
 
     const tickerTimer = window.setInterval(() => {
       if (document.hidden) return;
@@ -1115,19 +1123,24 @@ export default function App() {
       ) {
         return;
       }
-      void fetchTickers(activeTabRef.current === 'alarms');
+      void fetchTickers(false);
     }, 2500);
 
     const handleVisibility = () => {
       if (!document.hidden) {
         void fetchPreferences();
-        void fetchTickers(activeTabRef.current === 'alarms');
+        void fetchTickers(false);
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
 
+    const excelPreloadTimer = window.setTimeout(() => {
+      void import('./tradeExcel/TradeExcelView');
+    }, 1800);
+
     return () => {
       window.clearInterval(tickerTimer);
+      window.clearTimeout(excelPreloadTimer);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [authChecked, fetchPreferences, fetchTickers]);
@@ -1184,7 +1197,7 @@ export default function App() {
       activeTab === 'watchlist' ||
       activeTab === 'portfolio'
     ) {
-      void fetchTickers(activeTab === 'alarms');
+      void fetchTickers(false);
     }
   }, [
     activeTab,
@@ -1206,12 +1219,12 @@ export default function App() {
       if (document.hidden || activeTabRef.current !== 'workspace') {
         return;
       }
-      void fetchKlines(selectedSymbol, interval, false, true);
+      void fetchKlines(selectedSymbol, interval, false, false);
     }, refreshMs);
 
     const handleVisibility = () => {
       if (!document.hidden && activeTabRef.current === 'workspace') {
-        void fetchKlines(selectedSymbol, interval, false, true);
+        void fetchKlines(selectedSymbol, interval, false, false);
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
@@ -1799,18 +1812,24 @@ export default function App() {
     }
   }, [authHeaders, fetchAlarmsAndLogs, lang, showToast]);
 
-  const markNotificationsSeen = useCallback((latestIso?: string) => {
-    const candidateMs = latestIso ? Date.parse(latestIso) : Date.now();
-    const nextMs = Number.isFinite(candidateMs)
-      ? Math.max(Date.now(), candidateMs)
-      : Date.now();
-    setLastSeenNotifAt(nextMs);
-    try {
-      window.localStorage.setItem(NOTIF_SEEN_AT_KEY, String(nextMs));
-    } catch {
-      // Ignore storage errors
-    }
-  }, []);
+  const markNotificationsSeen = useCallback(
+    (latestIso?: string) => {
+      const candidateMs = latestIso ? Date.parse(latestIso) : Date.now();
+      const nextMs = Number.isFinite(candidateMs)
+        ? Math.max(Date.now(), candidateMs)
+        : Date.now();
+      setLastSeenNotifAt(nextMs);
+      try {
+        window.localStorage.setItem(
+          buildScopedStorageKey(NOTIF_SEEN_AT_KEY, userScopeKey),
+          String(nextMs),
+        );
+      } catch {
+        // Ignore storage errors
+      }
+    },
+    [userScopeKey],
+  );
 
   const handleClearLogs = useCallback(async () => {
     try {
@@ -1875,17 +1894,95 @@ export default function App() {
           headers: authHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify(payload),
         });
-        const data = (await res.json()) as {
-          ok: boolean;
-          detail?: string;
-          error?: string;
-        };
+        const rawText = await res.text();
+        let data: { ok: boolean; detail?: string; error?: string } | null = null;
+        try {
+          data = rawText
+            ? (JSON.parse(rawText) as { ok: boolean; detail?: string; error?: string })
+            : null;
+        } catch {
+          data = null;
+        }
+        if (!data) {
+          const fallbackError =
+            res.status === 413
+              ? langRef.current === 'en'
+                ? 'Image file is too large for upload. Please try again.'
+                : 'حجم تصویر برای ارسال زیاد است. لطفاً دوباره امتحان کنید.'
+              : langRef.current === 'en'
+                ? `Server error (HTTP ${res.status})`
+                : `خطای سرور (کد ${res.status})`;
+          showToast(fallbackError, 'error');
+          return { ok: false, error: fallbackError };
+        }
         void fetchAlarmsAndLogs();
         if (data.ok) {
           showToast(
             langRef.current === 'en'
               ? 'Snapshot sent to Telegram.'
               : 'تصویر با موفقیت به تلگرام ارسال شد.',
+            'success',
+          );
+        } else {
+          showToast(data.error || t.toasts.serverError, 'error');
+        }
+        return data;
+      } catch {
+        showToast(t.toasts.serverError, 'error');
+        return { ok: false, error: t.toasts.serverError };
+      }
+    },
+    [authHeaders, fetchAlarmsAndLogs, showToast, t.toasts.serverError],
+  );
+
+  const handleSendTradeExcelToTelegram = useCallback(
+    async (payload: {
+      base64: string;
+      filename: string;
+      mode?: string;
+      totalTrades?: number;
+      openCount?: number;
+      winCount?: number;
+      lossCount?: number;
+      beCount?: number;
+      netPnl?: number;
+      initialBalance?: number;
+      hideAmounts?: boolean;
+      recentSymbols?: string[];
+    }) => {
+      try {
+        const res = await fetch('/api/telegram/send-trade-excel', {
+          method: 'POST',
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify(payload),
+        });
+        const rawText = await res.text();
+        let data: { ok: boolean; detail?: string; error?: string } | null = null;
+        try {
+          data = rawText
+            ? (JSON.parse(rawText) as { ok: boolean; detail?: string; error?: string })
+            : null;
+        } catch {
+          data = null;
+        }
+        if (!data) {
+          const fallbackError =
+            res.status === 413
+              ? langRef.current === 'en'
+                ? 'Excel file is too large for upload.'
+                : 'حجم فایل اکسل برای ارسال زیاد است.'
+              : langRef.current === 'en'
+                ? `Server error (HTTP ${res.status})`
+                : `خطای سرور (کد ${res.status})`;
+          showToast(fallbackError, 'error');
+          return { ok: false, error: fallbackError };
+        }
+        void fetchAlarmsAndLogs();
+        if (data.ok) {
+          showToast(
+            langRef.current === 'en'
+              ? 'Trade Excel file sent to Telegram.'
+              : 'فایل اکسل ترید به ربات تلگرام ارسال شد.',
             'success',
           );
         } else {
@@ -2139,7 +2236,9 @@ export default function App() {
           <LazyErrorBoundary lang={lang}>
             <Suspense fallback={<TabLoadingFallback />}>
               <HomeView
+                key={userScopeKey}
                 lang={lang}
+                userScopeKey={userScopeKey}
                 authHeaders={authHeaders}
                 authUser={authUser}
                 watchlist={watchlist}
@@ -2364,6 +2463,7 @@ export default function App() {
 
             {/* Interactive Lightweight Charts Canvas */}
             <TradingChart
+              key={userScopeKey}
               symbol={selectedSymbol}
               bars={bars}
               interval={interval}
@@ -2377,6 +2477,7 @@ export default function App() {
               error={chartError}
               lang={lang}
               theme={theme}
+              userScopeKey={userScopeKey}
               onSelectPrice={handleChartSelectPrice}
               onQuickCreateAlarm={handleChartQuickCreate}
               onMoveAlarm={handleChartMoveAlarm}
@@ -2438,9 +2539,11 @@ export default function App() {
       {activeTab === 'alarms' && (
         <main className="flex-1 flex flex-col">
           <AllAlarmsView
+            key={userScopeKey}
             alarms={futuresChartAlarms}
             tickers={tickers}
             lang={lang}
+            userScopeKey={userScopeKey}
             onSelectSymbolAndChart={handleSelectSymbolAndChart}
             onMoveAlarm={handleMoveAlarm}
             onDeleteAlarm={handleDeleteAlarm}
@@ -2475,6 +2578,7 @@ export default function App() {
               <TradingSessionsView
                 key={userScopeKey}
                 lang={lang}
+                userScopeKey={userScopeKey}
                 authHeaders={authHeaders}
                 telegramStatus={telegramStatus}
               />
@@ -2490,6 +2594,7 @@ export default function App() {
               <TradeScenariosView
                 key={userScopeKey}
                 lang={lang}
+                userScopeKey={userScopeKey}
                 authHeaders={authHeaders}
                 tickers={tickers}
                 watchlist={watchlist}
@@ -2506,7 +2611,9 @@ export default function App() {
           <LazyErrorBoundary lang={lang}>
             <Suspense fallback={<TabLoadingFallback />}>
               <MacroNewsView
+                key={userScopeKey}
                 lang={lang}
+                userScopeKey={userScopeKey}
                 authHeaders={authHeaders}
                 telegramStatus={telegramStatus}
               />
@@ -2529,6 +2636,7 @@ export default function App() {
                 onToggleTheme={handleToggleTheme}
                 onOpenCoinChart={handleOpenCoinChartFromExcel}
                 onSendTelegramSummary={handleSendTradeSummaryToTelegram}
+                onSendTelegramExcel={handleSendTradeExcelToTelegram}
                 onShareTelegramPhoto={handleShareTradePhotoToTelegram}
               />
             </Suspense>
@@ -2558,7 +2666,7 @@ export default function App() {
         <main className="flex-1 flex flex-col min-h-0">
           <LazyErrorBoundary lang={lang}>
             <Suspense fallback={<TabLoadingFallback />}>
-              <FlowView lang={lang} authHeaders={authHeaders} />
+              <FlowView key={userScopeKey} lang={lang} authHeaders={authHeaders} />
             </Suspense>
           </LazyErrorBoundary>
         </main>
@@ -2588,6 +2696,7 @@ export default function App() {
           <LazyErrorBoundary lang={lang}>
             <Suspense fallback={<TabLoadingFallback />}>
               <NotificationsView
+                key={userScopeKey}
                 logs={logs}
                 lang={lang}
                 authHeaders={authHeaders}

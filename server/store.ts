@@ -23,6 +23,7 @@ import type {
   PortfolioStrategy,
   PriceAlarm,
   ScenarioBias,
+  ScenarioBranch,
   ScenarioConditionCheck,
   ScenarioDirection,
   ScenarioSessionTag,
@@ -122,11 +123,12 @@ const SCENARIO_IMAGE_REGEX =
 const UNOWNED_BUCKET_KEY = '__unowned__';
 
 export interface UserTradeExcelState {
-  excelMode: 'live' | 'backtest' | 'forward';
+  excelMode: 'live' | 'backtest' | 'forward' | 'prop';
   rowsByMode: {
     live: unknown[];
     backtest: unknown[];
     forward: unknown[];
+    prop: unknown[];
   };
   settings: Record<string, unknown>;
   updatedAt: string;
@@ -546,8 +548,10 @@ const alarmWorkspaceIndex = new Map<string, string>();
 const alarmObjectIndex = new Map<string, PriceAlarm>();
 const dirtyWorkspaceTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const workspaceWriteChains = new Map<string, Promise<void>>();
+const lastWorkspaceSnapshotMap = new Map<string, string>();
 let globalSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let globalWriteChain: Promise<void> = Promise.resolve();
+let lastGlobalSnapshotJson: string | null = null;
 let asyncWriteSeq = 0;
 
 function isWebWorkspaceId(id?: string): boolean {
@@ -939,13 +943,17 @@ function sanitizeTradeExcelState(raw: unknown): UserTradeExcelState | undefined 
   if (!raw || typeof raw !== 'object') return undefined;
   const obj = raw as Partial<UserTradeExcelState>;
   const mode =
-    obj.excelMode === 'backtest' || obj.excelMode === 'forward' || obj.excelMode === 'live'
+    obj.excelMode === 'backtest' ||
+    obj.excelMode === 'forward' ||
+    obj.excelMode === 'prop' ||
+    obj.excelMode === 'live'
       ? obj.excelMode
       : 'live';
   const rbm = (obj.rowsByMode && typeof obj.rowsByMode === 'object' ? obj.rowsByMode : {}) as {
     live?: unknown;
     backtest?: unknown;
     forward?: unknown;
+    prop?: unknown;
   };
   return {
     excelMode: mode,
@@ -953,6 +961,7 @@ function sanitizeTradeExcelState(raw: unknown): UserTradeExcelState | undefined 
       live: Array.isArray(rbm.live) ? rbm.live.slice(0, 2000) : [],
       backtest: Array.isArray(rbm.backtest) ? rbm.backtest.slice(0, 2000) : [],
       forward: Array.isArray(rbm.forward) ? rbm.forward.slice(0, 2000) : [],
+      prop: Array.isArray(rbm.prop) ? rbm.prop.slice(0, 2000) : [],
     },
     settings:
       obj.settings && typeof obj.settings === 'object' && !Array.isArray(obj.settings)
@@ -1034,19 +1043,24 @@ function scheduleWorkspaceSave(workspaceKey: string): void {
   const timer = setTimeout(() => {
     dirtyWorkspaceTimers.delete(workspaceKey);
     const db = workspaceCache.get(workspaceKey);
-    if (db) {
-      enqueueWorkspaceWriteAsync(workspaceKey, JSON.stringify(db));
-    }
-  }, 150);
+    if (!db) return;
+    const snapshotJson = JSON.stringify(db);
+    if (lastWorkspaceSnapshotMap.get(workspaceKey) === snapshotJson) return;
+    lastWorkspaceSnapshotMap.set(workspaceKey, snapshotJson);
+    enqueueWorkspaceWriteAsync(workspaceKey, snapshotJson);
+  }, 300);
   if (typeof timer.unref === 'function') timer.unref();
   dirtyWorkspaceTimers.set(workspaceKey, timer);
 }
 
 function writeGlobalStoreSync(): void {
   try {
+    const snapshotJson = JSON.stringify(state);
+    if (snapshotJson === lastGlobalSnapshotJson) return;
+    lastGlobalSnapshotJson = snapshotJson;
     fs.mkdirSync(DATA_DIR, { recursive: true });
     const tempPath = `${STORE_PATH}.${process.pid}.sync.tmp`;
-    fs.writeFileSync(tempPath, JSON.stringify(state, null, 2), 'utf8');
+    fs.writeFileSync(tempPath, snapshotJson, 'utf8');
     fs.renameSync(tempPath, STORE_PATH);
   } catch (err) {
     console.error('Failed to persist store:', err);
@@ -1074,8 +1088,11 @@ function saveToDisk(): void {
   if (globalSaveTimer) return;
   globalSaveTimer = setTimeout(() => {
     globalSaveTimer = null;
-    enqueueGlobalStoreWriteAsync(JSON.stringify(state, null, 2));
-  }, 200);
+    const snapshotJson = JSON.stringify(state);
+    if (snapshotJson === lastGlobalSnapshotJson) return;
+    lastGlobalSnapshotJson = snapshotJson;
+    enqueueGlobalStoreWriteAsync(snapshotJson);
+  }, 250);
   if (typeof globalSaveTimer.unref === 'function') globalSaveTimer.unref();
 }
 
@@ -1125,6 +1142,7 @@ function isEmptyDefaultWebWorkspace(db: UserWorkspaceDb): boolean {
     return false;
   }
   if (db.tradingSessions) {
+    if (db.tradingSessions.includeWeekends === false) return false;
     for (const id of SESSION_IDS) {
       if (db.tradingSessions.alertOnOpen?.[id]) return false;
       if ((db.tradingSessions.preOpenMinutes?.[id]?.length ?? 0) > 0) return false;
@@ -1684,11 +1702,28 @@ export function claimUnownedDataForOwner(ownerChatId: string): void {
   if (!cleanOwner || isWebWorkspaceId(cleanOwner)) return;
   const unownedDb = workspaceCache.get(UNOWNED_BUCKET_KEY);
   if (!unownedDb) return;
+  const unownedHasSessionAlarms =
+    Boolean(unownedDb.tradingSessions) &&
+    SESSION_IDS.some(
+      (id) =>
+        Boolean(unownedDb.tradingSessions?.alertOnOpen?.[id]) ||
+        (unownedDb.tradingSessions?.preOpenMinutes?.[id]?.length ?? 0) > 0,
+    );
+  const unownedFiredSessions = Array.isArray(unownedDb.firedSessionAlerts)
+    ? unownedDb.firedSessionAlerts
+    : [];
+  const unownedFiredMacros = Array.isArray(unownedDb.firedMacroAlerts)
+    ? unownedDb.firedMacroAlerts
+    : [];
+
   if (
     unownedDb.alarms.length === 0 &&
     unownedDb.logs.length === 0 &&
     Object.keys(unownedDb.analyses).length === 0 &&
-    Object.keys(unownedDb.drawings ?? {}).length === 0
+    Object.keys(unownedDb.drawings ?? {}).length === 0 &&
+    !unownedHasSessionAlarms &&
+    unownedFiredSessions.length === 0 &&
+    unownedFiredMacros.length === 0
   ) {
     return;
   }
@@ -1725,6 +1760,47 @@ export function claimUnownedDataForOwner(ownerChatId: string): void {
       ownerDb.drawings = { ...(ownerDb.drawings ?? {}), [sym]: list };
       changed = true;
     }
+  }
+
+  // Claim or disarm unowned session/macro alarm triggers so they cannot double-fire alongside the owner workspace
+  if (unownedHasSessionAlarms && unownedDb.tradingSessions) {
+    const ownerHasSessionAlarms =
+      Boolean(ownerDb.tradingSessions) &&
+      SESSION_IDS.some(
+        (id) =>
+          Boolean(ownerDb.tradingSessions?.alertOnOpen?.[id]) ||
+          (ownerDb.tradingSessions?.preOpenMinutes?.[id]?.length ?? 0) > 0,
+      );
+    if (!ownerHasSessionAlarms) {
+      ownerDb.tradingSessions = sanitizeTradingSessionsState(
+        unownedDb.tradingSessions,
+        ownerDb.preferences.language,
+      );
+    }
+    unownedDb.tradingSessions = createDefaultTradingSessionsState(
+      unownedDb.preferences.language,
+    );
+    changed = true;
+  }
+
+  if (unownedFiredSessions.length > 0) {
+    const mergedFired = new Set([
+      ...(ownerDb.firedSessionAlerts ?? []),
+      ...unownedFiredSessions,
+    ]);
+    ownerDb.firedSessionAlerts = Array.from(mergedFired).slice(-80);
+    unownedDb.firedSessionAlerts = [];
+    changed = true;
+  }
+
+  if (unownedFiredMacros.length > 0) {
+    const mergedMacro = new Set([
+      ...(ownerDb.firedMacroAlerts ?? []),
+      ...unownedFiredMacros,
+    ]);
+    ownerDb.firedMacroAlerts = Array.from(mergedMacro).slice(-150);
+    unownedDb.firedMacroAlerts = [];
+    changed = true;
   }
 
   unownedDb.alarms = [];
@@ -1921,39 +1997,44 @@ function deleteNotificationImagesForIds(ids: string[]): void {
   }
 }
 
+let notificationImageWriteChain: Promise<void> = Promise.resolve();
+
 export function saveNotificationImage(logId: string, png: Buffer): boolean {
   if (!SAFE_LOG_ID_REGEX.test(logId) || !png || png.length === 0) return false;
-  try {
-    fs.mkdirSync(NOTIFICATION_IMAGES_DIR, { recursive: true });
-    const filePath = path.join(NOTIFICATION_IMAGES_DIR, `${logId}.png`);
-    fs.writeFileSync(filePath, png);
-
-    // Keep disk footprint bounded to the newest 80 chart snapshots
-    const files = fs
-      .readdirSync(NOTIFICATION_IMAGES_DIR)
-      .filter((name) => name.endsWith('.png'))
-      .map((name) => {
-        const full = path.join(NOTIFICATION_IMAGES_DIR, name);
-        try {
-          return { full, mtime: fs.statSync(full).mtimeMs };
-        } catch {
-          return { full, mtime: 0 };
-        }
-      })
-      .sort((a, b) => b.mtime - a.mtime);
-
-    for (const stale of files.slice(80)) {
+  const filePath = path.join(NOTIFICATION_IMAGES_DIR, `${logId}.png`);
+  notificationImageWriteChain = notificationImageWriteChain
+    .catch(() => {})
+    .then(async () => {
       try {
-        fs.unlinkSync(stale.full);
-      } catch {
-        // Ignore stale image unlink failure
+        await fs.promises.mkdir(NOTIFICATION_IMAGES_DIR, { recursive: true });
+        await fs.promises.writeFile(filePath, png);
+
+        // Keep disk footprint bounded to the newest 80 chart snapshots without blocking the event loop
+        const names = (await fs.promises.readdir(NOTIFICATION_IMAGES_DIR)).filter(
+          (name) => name.endsWith('.png'),
+        );
+        if (names.length <= 80) return;
+
+        const withMtime = await Promise.all(
+          names.map(async (name) => {
+            const full = path.join(NOTIFICATION_IMAGES_DIR, name);
+            try {
+              const st = await fs.promises.stat(full);
+              return { full, mtime: st.mtimeMs };
+            } catch {
+              return { full, mtime: 0 };
+            }
+          }),
+        );
+        withMtime.sort((a, b) => b.mtime - a.mtime);
+        await Promise.all(
+          withMtime.slice(80).map((stale) => fs.promises.unlink(stale.full).catch(() => {})),
+        );
+      } catch (err) {
+        console.error('saveNotificationImage error:', err);
       }
-    }
-    return true;
-  } catch (err) {
-    console.error('saveNotificationImage error:', err);
-    return false;
-  }
+    });
+  return true;
 }
 
 export function readNotificationImage(
@@ -2274,11 +2355,27 @@ export function syncTelegramUserInteraction(input: {
   );
 
   if (existing) {
+    const nextUsername = username || existing.username;
+    const nextFirstName = input.firstName?.trim() || existing.firstName;
+    const nextLastName = input.lastName?.trim() || existing.lastName;
+    const nextChatId = chatId || existing.chatId;
+    const resolvedId = nextChatId || existing.id;
+
+    if (
+      existing.id === resolvedId &&
+      existing.chatId === nextChatId &&
+      existing.username === nextUsername &&
+      existing.firstName === nextFirstName &&
+      existing.lastName === nextLastName
+    ) {
+      return { user: existing, isNewlyCreated: false };
+    }
+
     const updated = upsertAccessUser({
       chatId,
-      username: username || existing.username,
-      firstName: input.firstName || existing.firstName,
-      lastName: input.lastName || existing.lastName,
+      username: nextUsername,
+      firstName: nextFirstName,
+      lastName: nextLastName,
       role: existing.role,
     });
     return { user: updated, isNewlyCreated: false };
@@ -3214,6 +3311,7 @@ function createDefaultTradingSessionsState(
 ): TradingSessionsState {
   return {
     timezoneMode: 'tehran',
+    includeWeekends: true,
     sessionNotes: {
       sydney: '',
       tokyo: '',
@@ -3249,6 +3347,10 @@ function sanitizeTradingSessionsState(
   )
     ? (obj.timezoneMode as SessionTimezoneMode)
     : defaults.timezoneMode;
+  const includeWeekends =
+    typeof obj.includeWeekends === 'boolean'
+      ? obj.includeWeekends
+      : defaults.includeWeekends;
 
   const sessionNotes: Record<TradingSessionId, string> = { ...defaults.sessionNotes };
   const sessionChecklists: Record<TradingSessionId, SessionChecklistItem[]> = {
@@ -3287,6 +3389,7 @@ function sanitizeTradingSessionsState(
 
   return {
     timezoneMode,
+    includeWeekends,
     sessionNotes,
     sessionChecklists,
     alertOnOpen,
@@ -3321,6 +3424,53 @@ function sanitizeScenarioImage(raw: unknown): string | undefined {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.length > 1_800_000) return undefined;
   return SCENARIO_IMAGE_REGEX.test(trimmed) ? trimmed : undefined;
+}
+
+function sanitizeScenarioImages(rawImages: unknown, legacyImage: unknown): string[] {
+  const out: string[] = [];
+  if (Array.isArray(rawImages)) {
+    for (const item of rawImages) {
+      const clean = sanitizeScenarioImage(item);
+      if (clean && !out.includes(clean)) out.push(clean);
+      if (out.length >= 8) break;
+    }
+  }
+  if (out.length === 0) {
+    const fallback = sanitizeScenarioImage(legacyImage);
+    if (fallback) out.push(fallback);
+  }
+  return out;
+}
+
+function sanitizeScenarioBranches(raw: unknown): ScenarioBranch[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: ScenarioBranch[] = [];
+  for (let i = 0; i < raw.length && out.length < 12; i += 1) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Partial<ScenarioBranch>;
+    const key = String.fromCharCode(65 + out.length);
+    const title =
+      typeof obj.title === 'string' ? obj.title.trim().slice(0, 120) : '';
+    const condition =
+      typeof obj.condition === 'string' ? obj.condition.slice(0, 600) : '';
+    const images = sanitizeScenarioImages(obj.images, obj.image);
+    const firstImage = images[0];
+    const priceLevel = sanitizeOptionalPrice(obj.priceLevel);
+    out.push({
+      id:
+        typeof obj.id === 'string' && obj.id.trim()
+          ? obj.id.trim().slice(0, 60)
+          : crypto.randomUUID(),
+      key,
+      title,
+      condition,
+      ...(firstImage ? { image: firstImage } : {}),
+      ...(images.length > 0 ? { images } : {}),
+      ...(priceLevel !== null ? { priceLevel } : {}),
+    });
+  }
+  return out;
 }
 
 function sanitizeTradeScenario(raw: unknown): TradeScenario | null {
@@ -3385,6 +3535,7 @@ function sanitizeTradeScenario(raw: unknown): TradeScenario | null {
   const planAImage = sanitizeScenarioImage(item.planAImage);
   const planBImage = sanitizeScenarioImage(item.planBImage);
   const planCImage = sanitizeScenarioImage(item.planCImage);
+  const branches = sanitizeScenarioBranches(item.branches);
 
   return {
     id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : crypto.randomUUID(),
@@ -3418,6 +3569,7 @@ function sanitizeTradeScenario(raw: unknown): TradeScenario | null {
     ...(planAImage ? { planAImage } : {}),
     ...(planBImage ? { planBImage } : {}),
     ...(planCImage ? { planCImage } : {}),
+    ...(branches ? { branches } : {}),
     executedPlan,
     reviewNote: typeof item.reviewNote === 'string' ? item.reviewNote.slice(0, 1000) : '',
     createdAt: typeof item.createdAt === 'string' && item.createdAt ? item.createdAt : now,
@@ -3458,6 +3610,10 @@ export function updateTradingSessionsState(
   const merged: TradingSessionsState = sanitizeTradingSessionsState(
     {
       timezoneMode: patch.timezoneMode ?? current.timezoneMode,
+      includeWeekends:
+        typeof patch.includeWeekends === 'boolean'
+          ? patch.includeWeekends
+          : current.includeWeekends,
       sessionNotes: {
         ...current.sessionNotes,
         ...(patch.sessionNotes ?? {}),
@@ -3510,6 +3666,12 @@ export function listSessionAlarmWorkspaces(): Array<{
       language: db.preferences.language,
     });
   }
+
+  // Prioritize authenticated numeric Telegram workspaces over legacy/browser workspaces
+  // so cross-workspace delivery deduplication always honors the owner's primary settings.
+  const rankKey = (k: string): number =>
+    /^-?\d{5,20}$/.test(k) ? 0 : k === UNOWNED_BUCKET_KEY || k === 'local' ? 1 : 2;
+  result.sort((a, b) => rankKey(a.workspaceKey) - rankKey(b.workspaceKey));
 
   return result;
 }
@@ -3647,10 +3809,42 @@ export function updateTradeExcelState(
   const clean =
     sanitizeTradeExcelState(payload) ?? {
       excelMode: 'live',
-      rowsByMode: { live: [], backtest: [], forward: [] },
+      rowsByMode: { live: [], backtest: [], forward: [], prop: [] },
       settings: {},
       updatedAt: new Date().toISOString(),
     };
+
+  // When a client falls back to a stripped payload (e.g. after 413 body limit),
+  // preserve existing per-row images already saved on the server instead of wiping them.
+  const preserveImages =
+    Boolean(payload && typeof payload === 'object' && (payload as Record<string, unknown>).preserveExistingImages);
+  if (preserveImages && db.tradeExcel?.rowsByMode) {
+    const prevRbm = db.tradeExcel.rowsByMode;
+    (['live', 'backtest', 'forward', 'prop'] as const).forEach((mode) => {
+      const prevList = Array.isArray(prevRbm[mode]) ? prevRbm[mode] : [];
+      if (prevList.length === 0) return;
+      const prevImgsById = new Map<string, unknown[]>();
+      for (const item of prevList) {
+        if (item && typeof item === 'object') {
+          const rec = item as Record<string, unknown>;
+          if (typeof rec.id === 'string' && Array.isArray(rec.images) && rec.images.length > 0) {
+            prevImgsById.set(rec.id, rec.images);
+          }
+        }
+      }
+      if (prevImgsById.size === 0) return;
+      clean.rowsByMode[mode] = clean.rowsByMode[mode].map((item) => {
+        if (!item || typeof item !== 'object') return item;
+        const rec = item as Record<string, unknown>;
+        const id = typeof rec.id === 'string' ? rec.id : '';
+        if (id && rec.images === undefined && prevImgsById.has(id)) {
+          return { ...rec, images: prevImgsById.get(id) };
+        }
+        return item;
+      });
+    });
+  }
+
   clean.updatedAt = new Date().toISOString();
   db.tradeExcel = clean;
   scheduleWorkspaceSave(key);
@@ -3758,12 +3952,8 @@ function sanitizeMacroNewsAlarmsState(raw: unknown): MacroNewsAlarmsState {
 
 export function getMacroNewsAlarmsState(userChatId?: string): MacroNewsAlarmsState {
   const key = normalizeWorkspaceKey(userChatId);
-  const db = getOrCreateWorkspaceDb(key);
-  if (!db.macroNewsAlarms) {
-    db.macroNewsAlarms = createDefaultMacroNewsAlarmsState();
-    scheduleWorkspaceSave(key);
-  }
-  return db.macroNewsAlarms;
+  const db = getWorkspaceDbReadOnly(key);
+  return db.macroNewsAlarms ?? createDefaultMacroNewsAlarmsState();
 }
 
 export function updateMacroNewsAlarmsState(
@@ -3867,6 +4057,10 @@ export function listMacroAlarmWorkspaces(): Array<{
       language: db.preferences.language,
     });
   }
+
+  const rankKey = (k: string): number =>
+    /^-?\d{5,20}$/.test(k) ? 0 : k === UNOWNED_BUCKET_KEY || k === 'local' ? 1 : 2;
+  result.sort((a, b) => rankKey(a.workspaceKey) - rankKey(b.workspaceKey));
 
   return result;
 }

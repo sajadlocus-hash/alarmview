@@ -278,6 +278,57 @@ async function fetchFromBinanceTickers(
 async function fetchFromOkxTickers(
   assets: WatchlistAsset[],
 ): Promise<Map<string, MarketTicker>> {
+  const result = new Map<string, MarketTicker>();
+  const now = new Date().toISOString();
+
+  if (assets.length <= 5) {
+    await Promise.all(
+      assets.map(async (meta) => {
+        try {
+          const payload = await fetchJsonWithTimeout<{
+            code: string;
+            data?: Array<{
+              instId: string;
+              last: string;
+              open24h: string;
+              high24h: string;
+              low24h: string;
+              volCcy24h: string;
+            }>;
+          }>(
+            `https://www.okx.com/api/v5/market/ticker?instId=${encodeURIComponent(toOkxInstId(meta.symbol))}`,
+          );
+          const row = payload.data?.[0];
+          if (!row) return;
+          const price = Number(row.last);
+          const open24h = Number(row.open24h);
+          if (!Number.isFinite(price) || price <= 0) return;
+          const change24h =
+            Number.isFinite(open24h) && open24h > 0
+              ? ((price - open24h) / open24h) * 100
+              : 0;
+          result.set(meta.symbol, {
+            symbol: meta.symbol,
+            baseAsset: meta.baseAsset,
+            nameFa: meta.nameFa,
+            nameEn: meta.nameEn,
+            price,
+            change24h,
+            high24h: Number(row.high24h) || price,
+            low24h: Number(row.low24h) || price,
+            volume24h: Number(row.volCcy24h) || 0,
+            source: 'OKX',
+            updatedAt: now,
+          });
+        } catch {
+          // Ignore single-symbol error and let caller try fallbacks
+        }
+      }),
+    );
+    if (result.size === 0) throw new Error('OKX returned empty ticker set');
+    return result;
+  }
+
   const payload = await fetchJsonWithTimeout<{
     code: string;
     data: Array<{
@@ -291,8 +342,6 @@ async function fetchFromOkxTickers(
   }>('https://www.okx.com/api/v5/market/tickers?instType=SPOT');
 
   const okxMap = new Map(payload.data.map((d) => [d.instId, d]));
-  const result = new Map<string, MarketTicker>();
-  const now = new Date().toISOString();
 
   for (const meta of assets) {
     const row = okxMap.get(toOkxInstId(meta.symbol));
@@ -325,6 +374,54 @@ async function fetchFromOkxTickers(
 async function fetchFromBybitTickers(
   assets: WatchlistAsset[],
 ): Promise<Map<string, MarketTicker>> {
+  const result = new Map<string, MarketTicker>();
+  const now = new Date().toISOString();
+
+  if (assets.length <= 5) {
+    await Promise.all(
+      assets.map(async (meta) => {
+        try {
+          const payload = await fetchJsonWithTimeout<{
+            retCode: number;
+            result?: {
+              list?: Array<{
+                symbol: string;
+                lastPrice: string;
+                price24hPcnt: string;
+                highPrice24h: string;
+                lowPrice24h: string;
+                turnover24h: string;
+              }>;
+            };
+          }>(
+            `https://api.bybit.com/v5/market/tickers?category=spot&symbol=${encodeURIComponent(meta.symbol)}`,
+          );
+          const row = payload.result?.list?.[0];
+          if (!row) return;
+          const price = Number(row.lastPrice);
+          if (!Number.isFinite(price) || price <= 0) return;
+          result.set(meta.symbol, {
+            symbol: meta.symbol,
+            baseAsset: meta.baseAsset,
+            nameFa: meta.nameFa,
+            nameEn: meta.nameEn,
+            price,
+            change24h: (Number(row.price24hPcnt) || 0) * 100,
+            high24h: Number(row.highPrice24h) || price,
+            low24h: Number(row.lowPrice24h) || price,
+            volume24h: Number(row.turnover24h) || 0,
+            source: 'Bybit',
+            updatedAt: now,
+          });
+        } catch {
+          // Ignore single-symbol error and let caller try fallbacks
+        }
+      }),
+    );
+    if (result.size === 0) throw new Error('Bybit returned empty ticker set');
+    return result;
+  }
+
   const payload = await fetchJsonWithTimeout<{
     retCode: number;
     result: {
@@ -340,8 +437,6 @@ async function fetchFromBybitTickers(
   }>('https://api.bybit.com/v5/market/tickers?category=spot');
 
   const bybitMap = new Map(payload.result.list.map((d) => [d.symbol, d]));
-  const result = new Map<string, MarketTicker>();
-  const now = new Date().toISOString();
 
   for (const meta of assets) {
     const row = bybitMap.get(meta.symbol);

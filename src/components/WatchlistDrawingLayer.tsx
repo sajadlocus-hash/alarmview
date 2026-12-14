@@ -41,6 +41,7 @@ import {
 } from '../lib/chartDrawingMath';
 import { formatPrice } from '../lib/format';
 import { getTranslations } from '../lib/i18n';
+import { buildScopedStorageKey } from '../lib/scopedStorage';
 
 type PinnableToolId = Exclude<ChartDrawingTool, 'cursor'> | 'magnet';
 
@@ -80,6 +81,7 @@ interface WatchlistDrawingLayerProps {
   pane0Height: number;
   lang: AppLanguage;
   theme: AppTheme;
+  userScopeKey?: string;
   activeTool: ChartDrawingTool;
   onChangeTool: (tool: ChartDrawingTool) => void;
   drawings: WatchlistChartDrawing[];
@@ -198,6 +200,7 @@ function WatchlistDrawingLayer({
   pane0Height,
   lang,
   theme,
+  userScopeKey,
   activeTool,
   onChangeTool,
   drawings,
@@ -213,6 +216,18 @@ function WatchlistDrawingLayer({
 }: WatchlistDrawingLayerProps) {
   const t = getTranslations(lang);
   const wa = t.watchlistAnalysis;
+  const pinnedToolsStorageKey = buildScopedStorageKey(
+    PINNABLE_TOOLS_KEY,
+    userScopeKey,
+  );
+  const favBarOpenStorageKey = buildScopedStorageKey(
+    FAV_BAR_OPEN_KEY,
+    userScopeKey,
+  );
+  const favBarPosStorageKey = buildScopedStorageKey(
+    FAV_BAR_POS_KEY,
+    userScopeKey,
+  );
 
   const [drawingsVisible, setDrawingsVisible] = useState<boolean>(true);
   const [magnetEnabled, setMagnetEnabled] = useState<boolean>(false);
@@ -222,7 +237,7 @@ function WatchlistDrawingLayer({
 
   const [pinnedTools, setPinnedTools] = useState<PinnableToolId[]>(() => {
     try {
-      const raw = window.localStorage.getItem(PINNABLE_TOOLS_KEY);
+      const raw = window.localStorage.getItem(pinnedToolsStorageKey);
       if (!raw) return DEFAULT_PINNED_TOOLS;
       const parsed = JSON.parse(raw) as unknown;
       if (!Array.isArray(parsed)) return DEFAULT_PINNED_TOOLS;
@@ -236,7 +251,7 @@ function WatchlistDrawingLayer({
   });
   const [showFavBar, setShowFavBar] = useState<boolean>(() => {
     try {
-      const raw = window.localStorage.getItem(FAV_BAR_OPEN_KEY);
+      const raw = window.localStorage.getItem(favBarOpenStorageKey);
       return raw === null ? true : raw === '1';
     } catch {
       return true;
@@ -244,7 +259,7 @@ function WatchlistDrawingLayer({
   });
   const [favBarPos, setFavBarPos] = useState<{ x: number; y: number }>(() => {
     try {
-      const raw = window.localStorage.getItem(FAV_BAR_POS_KEY);
+      const raw = window.localStorage.getItem(favBarPosStorageKey);
       if (!raw) return { x: 18, y: -1 };
       const p = JSON.parse(raw) as { x?: number; y?: number };
       if (typeof p.x === 'number' && typeof p.y === 'number') {
@@ -274,32 +289,38 @@ function WatchlistDrawingLayer({
   const colorMenuRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
 
-  const togglePinTool = useCallback((id: PinnableToolId) => {
-    setPinnedTools((prev) => {
-      const exists = prev.includes(id);
-      const next = exists
-        ? prev.filter((item) => item !== id)
-        : [...prev, id];
-      try {
-        window.localStorage.setItem(PINNABLE_TOOLS_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage error
-      }
-      return next;
-    });
-  }, []);
+  const togglePinTool = useCallback(
+    (id: PinnableToolId) => {
+      setPinnedTools((prev) => {
+        const exists = prev.includes(id);
+        const next = exists
+          ? prev.filter((item) => item !== id)
+          : [...prev, id];
+        try {
+          window.localStorage.setItem(
+            pinnedToolsStorageKey,
+            JSON.stringify(next),
+          );
+        } catch {
+          // Ignore storage error
+        }
+        return next;
+      });
+    },
+    [pinnedToolsStorageKey],
+  );
 
   const toggleFavBarVisible = useCallback(() => {
     setShowFavBar((prev) => {
       const next = !prev;
       try {
-        window.localStorage.setItem(FAV_BAR_OPEN_KEY, next ? '1' : '0');
+        window.localStorage.setItem(favBarOpenStorageKey, next ? '1' : '0');
       } catch {
         // Ignore storage error
       }
       return next;
     });
-  }, []);
+  }, [favBarOpenStorageKey]);
 
   useEffect(() => {
     if (!favBarDragging) return;
@@ -324,7 +345,10 @@ function WatchlistDrawingLayer({
       setFavBarDragging(false);
       setFavBarPos((curr) => {
         try {
-          window.localStorage.setItem(FAV_BAR_POS_KEY, JSON.stringify(curr));
+          window.localStorage.setItem(
+            favBarPosStorageKey,
+            JSON.stringify(curr),
+          );
         } catch {
           // Ignore storage error
         }

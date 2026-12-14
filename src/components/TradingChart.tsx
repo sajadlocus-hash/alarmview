@@ -64,6 +64,7 @@ import {
   getIntervalSeconds,
   getPricePrecision,
 } from '../lib/format';
+import { buildScopedStorageKey } from '../lib/scopedStorage';
 import { getTranslations } from '../lib/i18n';
 import { RsiBandPrimitive } from '../lib/rsiBandPrimitive';
 
@@ -93,6 +94,7 @@ interface TradingChartProps {
   error: string | null;
   lang: AppLanguage;
   theme: AppTheme;
+  userScopeKey?: string;
   onSelectPrice: (price: number) => void;
   onQuickCreateAlarm: (input: {
     targetPrice: number;
@@ -164,6 +166,7 @@ function TradingChart({
   error,
   lang,
   theme,
+  userScopeKey,
   onSelectPrice,
   onQuickCreateAlarm,
   onMoveAlarm,
@@ -269,9 +272,22 @@ function TradingChart({
   const [hoveredAlarmId, setHoveredAlarmId] = useState<string | null>(null);
   const [isPlusHovered, setIsPlusHovered] = useState<boolean>(false);
   const [touchPinned, setTouchPinned] = useState<boolean>(false);
+  const logScaleStorageKey = buildScopedStorageKey(
+    'alarmview_chart_log_scale',
+    userScopeKey,
+  );
+  const sma7StorageKey = buildScopedStorageKey(
+    'alarmview_chart_sma7',
+    userScopeKey,
+  );
+  const rsiStorageKey = buildScopedStorageKey(
+    'alarmview_chart_rsi',
+    userScopeKey,
+  );
+
   const [isLogScale, setIsLogScale] = useState<boolean>(() => {
     try {
-      const stored = window.localStorage.getItem('alarmview_chart_log_scale');
+      const stored = window.localStorage.getItem(logScaleStorageKey);
       return stored === null ? true : stored === '1';
     } catch {
       return true;
@@ -280,14 +296,14 @@ function TradingChart({
   const [isAutoScale, setIsAutoScale] = useState<boolean>(true);
   const [showSma7, setShowSma7] = useState<boolean>(() => {
     try {
-      return window.localStorage.getItem('alarmview_chart_sma7') === '1';
+      return window.localStorage.getItem(sma7StorageKey) === '1';
     } catch {
       return false;
     }
   });
   const [showRsi, setShowRsi] = useState<boolean>(() => {
     try {
-      return window.localStorage.getItem('alarmview_chart_rsi') === '1';
+      return window.localStorage.getItem(rsiStorageKey) === '1';
     } catch {
       return false;
     }
@@ -1857,7 +1873,7 @@ function TradingChart({
     isLogScaleRef.current = next;
     setIsLogScale(next);
     try {
-      window.localStorage.setItem('alarmview_chart_log_scale', next ? '1' : '0');
+      window.localStorage.setItem(logScaleStorageKey, next ? '1' : '0');
     } catch {
       // Ignore storage errors
     }
@@ -1925,7 +1941,7 @@ function TradingChart({
     showSma7Ref.current = next;
     setShowSma7(next);
     try {
-      window.localStorage.setItem('alarmview_chart_sma7', next ? '1' : '0');
+      window.localStorage.setItem(sma7StorageKey, next ? '1' : '0');
     } catch {
       // Ignore storage errors
     }
@@ -1936,7 +1952,7 @@ function TradingChart({
     showRsiRef.current = next;
     setShowRsi(next);
     try {
-      window.localStorage.setItem('alarmview_chart_rsi', next ? '1' : '0');
+      window.localStorage.setItem(rsiStorageKey, next ? '1' : '0');
     } catch {
       // Ignore storage errors
     }

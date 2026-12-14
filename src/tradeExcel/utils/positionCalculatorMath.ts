@@ -2,6 +2,7 @@ export function parseLocaleNumber(raw: string): number | null {
   const cleaned = raw
     .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
     .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u2212\u2013\u2014]/g, '-')
     .replace(/[٫,٬]/g, (ch) => (ch === '٫' ? '.' : ''))
     .replace(/[$,x%\s]/gi, '')
     .trim();

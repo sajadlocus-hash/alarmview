@@ -28,7 +28,9 @@ export function SheetTabsBar({
       ? t.modeLive
       : excelMode === 'backtest'
         ? t.modeBacktest
-        : t.modeForward;
+        : excelMode === 'forward'
+          ? t.modeForward
+          : t.modeProp;
   const currentBalance = initialBalance + totalNetPnl;
 
   const tabs: { id: SheetTab; label: string; icon: typeof Coins }[] = [

@@ -16,6 +16,7 @@ import {
   extractPnlCardMetrics,
 } from '../utils/cryptoCalcShared';
 import { AppLang, CRYPTO_LABELS } from '../utils/cryptoI18n';
+import { isInsideTelegramMiniApp } from '../utils/telegramWebApp';
 import {
   formatSignedUsd,
   formatUsd,
@@ -1280,7 +1281,9 @@ function renderCardDataUrl(
   showDollar: boolean,
   lang: AppLang,
   outW: number,
-  outH: number
+  outH: number,
+  mimeType: 'image/png' | 'image/jpeg' = 'image/png',
+  quality = 0.92
 ): string {
   const canvas = document.createElement('canvas');
   canvas.width = outW;
@@ -1288,12 +1291,37 @@ function renderCardDataUrl(
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
   ctx.save();
+  if (mimeType === 'image/jpeg') {
+    ctx.fillStyle = '#09090b';
+    ctx.fillRect(0, 0, outW, outH);
+  }
   if (outW !== LOGICAL_CARD_W || outH !== LOGICAL_CARD_H) {
     ctx.scale(outW / LOGICAL_CARD_W, outH / LOGICAL_CARD_H);
   }
   TEMPLATE_RENDERERS[templateId](ctx, LOGICAL_CARD_W, LOGICAL_CARD_H, row, metrics, showDollar, lang);
   ctx.restore();
-  return canvas.toDataURL('image/png');
+  return mimeType === 'image/jpeg'
+    ? canvas.toDataURL('image/jpeg', quality)
+    : canvas.toDataURL('image/png');
+}
+
+function dataUrlToBlobSync(dataUrl: string): Blob | null {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) return null;
+  const header = dataUrl.slice(0, commaIdx);
+  const base64 = dataUrl.slice(commaIdx + 1);
+  const mimeMatch = /^data:([^;]+);base64$/i.exec(header);
+  const mime = mimeMatch ? mimeMatch[1] : 'image/png';
+  try {
+    const binary = window.atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: mime });
+  } catch {
+    return null;
+  }
 }
 
 export function TradePnlCardModal({
@@ -1405,27 +1433,32 @@ export function TradePnlCardModal({
   const safeCoinName = (row.coin || 'trade').replace(/[^a-zA-Z0-9_-]+/g, '-');
   const filename = `${safeCoinName}-${selectedTemplate}-pnl.png`;
 
-  const getPngBlob = async (): Promise<Blob | null> => {
+  const getPngBlob = (): Blob | null => {
     if (!activePreviewUrl) return null;
-    const res = await fetch(activePreviewUrl);
-    return res.blob();
+    return dataUrlToBlobSync(activePreviewUrl);
   };
 
   const handleDownload = () => {
     if (!activePreviewUrl) return;
+    const blob = getPngBlob();
+    const objectUrl = blob ? URL.createObjectURL(blob) : activePreviewUrl;
     const a = document.createElement('a');
-    a.href = activePreviewUrl;
+    a.href = objectUrl;
     a.download = filename;
+    a.rel = 'noopener';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
+    if (blob) {
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
+    }
     setShareNote(t.pnlCardSavedHint);
     window.setTimeout(() => setShareNote(null), 2600);
   };
 
   const handleCopy = async () => {
     try {
-      const blob = await getPngBlob();
+      const blob = getPngBlob();
       if (!blob || typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
         handleDownload();
         return;
@@ -1444,10 +1477,66 @@ export function TradePnlCardModal({
     }
   };
 
-  const handleShare = async () => {
+  const handleSendToTelegram = async () => {
+    if (!row || !onShareTelegramPhoto || sendingTelegram || !metrics) {
+      return;
+    }
+    setSendingTelegram(true);
     try {
-      const blob = await getPngBlob();
-      if (!blob) return;
+      // Export compact high-quality JPEG (typically ~140-220KB vs 1.2MB+ PNG for the Gold Certificate)
+      // so uploads fly through Nginx reverse proxies and Telegram sendPhoto reliably.
+      const compactJpegUrl =
+        renderCardDataUrl(
+          row,
+          metrics,
+          selectedTemplate,
+          showDollar,
+          lang,
+          LOGICAL_CARD_W,
+          LOGICAL_CARD_H,
+          'image/jpeg',
+          0.9
+        ) || activePreviewUrl;
+
+      if (!compactJpegUrl) return;
+
+      const parts = [
+        `${metrics.sideLabel} · ${metrics.statusText}`,
+        metrics.rr !== null ? `R:R 1:${metrics.rr.toFixed(2)}` : '',
+        showDollar && metrics.pnl !== null
+          ? `${t.netPnlShort} ${formatSignedUsd(metrics.pnl)}`
+          : '',
+        metrics.roePct !== null
+          ? `ROE ${metrics.roePct >= 0 ? '+' : ''}${metrics.roePct.toFixed(2)}%`
+          : '',
+      ].filter(Boolean);
+
+      const res = await onShareTelegramPhoto({
+        dataUrl: compactJpegUrl,
+        caption: parts.join('\n'),
+        coin: row.coin || undefined,
+        mode: excelMode,
+      });
+      setShareNote(
+        res.ok
+          ? t.pnlCardTelegramSent
+          : res.error || t.pnlCardTelegramFailed
+      );
+      window.setTimeout(() => setShareNote(null), 3200);
+    } catch {
+      setShareNote(t.pnlCardTelegramFailed);
+      window.setTimeout(() => setShareNote(null), 3200);
+    } finally {
+      setSendingTelegram(false);
+    }
+  };
+
+  const handleShare = async () => {
+    // Convert synchronously so navigator.share keeps transient user-gesture activation on mobile/WebView
+    const blob = getPngBlob();
+    if (!blob) return;
+
+    try {
       const file = new File([blob], filename, { type: 'image/png' });
       const titleText =
         lang === 'fa'
@@ -1468,9 +1557,15 @@ export function TradePnlCardModal({
       if (err instanceof DOMException && err.name === 'AbortError') return;
     }
 
+    // Inside Telegram Mini App, native WebView blocks clipboard image writes & <a download>.
+    // Deliver directly to the user's Telegram chat so Share works in 1 tap.
+    if (isInsideTelegramMiniApp() && onShareTelegramPhoto) {
+      await handleSendToTelegram();
+      return;
+    }
+
     try {
-      const blob = await getPngBlob();
-      if (blob && typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
         setCopied(true);
         setShareNote(t.pnlCardCopiedHint);
@@ -1484,43 +1579,6 @@ export function TradePnlCardModal({
       // Fallback to direct download below
     }
     handleDownload();
-  };
-
-  const handleSendToTelegram = async () => {
-    if (!activePreviewUrl || !onShareTelegramPhoto || sendingTelegram || !metrics) {
-      return;
-    }
-    setSendingTelegram(true);
-    try {
-      const parts = [
-        `${metrics.sideLabel} · ${metrics.statusText}`,
-        metrics.rr !== null ? `R:R 1:${metrics.rr.toFixed(2)}` : '',
-        showDollar && metrics.pnl !== null
-          ? `${t.netPnlShort} ${formatSignedUsd(metrics.pnl)}`
-          : '',
-        metrics.roePct !== null
-          ? `ROE ${metrics.roePct >= 0 ? '+' : ''}${metrics.roePct.toFixed(2)}%`
-          : '',
-      ].filter(Boolean);
-
-      const res = await onShareTelegramPhoto({
-        dataUrl: activePreviewUrl,
-        caption: parts.join('\n'),
-        coin: row.coin || undefined,
-        mode: excelMode,
-      });
-      setShareNote(
-        res.ok
-          ? t.pnlCardTelegramSent
-          : res.error || t.pnlCardTelegramFailed
-      );
-      window.setTimeout(() => setShareNote(null), 3000);
-    } catch {
-      setShareNote(t.pnlCardTelegramFailed);
-      window.setTimeout(() => setShareNote(null), 3000);
-    } finally {
-      setSendingTelegram(false);
-    }
   };
 
   return (

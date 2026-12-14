@@ -67,9 +67,17 @@ export const ALARM_SOUND_OPTIONS: AlarmSoundOption[] = [
   },
 ];
 
+import { buildScopedStorageKey, normalizeUserScopeKey } from './scopedStorage';
+
 const GLOBAL_ALARM_SOUND_KEY = 'alarmview_default_alarm_sound_v1';
 const TARGET_ALARM_SOUND_KEY = 'alarmview_target_alarm_sound_v1';
 const STOP_ALARM_SOUND_KEY = 'alarmview_stop_alarm_sound_v1';
+
+let activeSoundScopeKey = 'ws_guest';
+
+export function setAlarmSoundScopeKey(userScopeKey?: string | null): void {
+  activeSoundScopeKey = normalizeUserScopeKey(userScopeKey);
+}
 
 const VALID_SOUND_IDS = new Set<AlarmSoundId>(
   ALARM_SOUND_OPTIONS.map((o) => o.id),
@@ -88,7 +96,9 @@ export function normalizeAlarmSoundId(
 export function getSavedDefaultAlarmSound(): AlarmSoundId {
   try {
     return normalizeAlarmSoundId(
-      window.localStorage.getItem(GLOBAL_ALARM_SOUND_KEY),
+      window.localStorage.getItem(
+        buildScopedStorageKey(GLOBAL_ALARM_SOUND_KEY, activeSoundScopeKey),
+      ),
       'classic_bell',
     );
   } catch {
@@ -98,7 +108,10 @@ export function getSavedDefaultAlarmSound(): AlarmSoundId {
 
 export function setSavedDefaultAlarmSound(soundId: AlarmSoundId): void {
   try {
-    window.localStorage.setItem(GLOBAL_ALARM_SOUND_KEY, soundId);
+    window.localStorage.setItem(
+      buildScopedStorageKey(GLOBAL_ALARM_SOUND_KEY, activeSoundScopeKey),
+      soundId,
+    );
   } catch {
     // Ignore storage errors
   }
@@ -107,7 +120,9 @@ export function setSavedDefaultAlarmSound(soundId: AlarmSoundId): void {
 export function getSavedTargetAlarmSound(): AlarmSoundId {
   try {
     return normalizeAlarmSoundId(
-      window.localStorage.getItem(TARGET_ALARM_SOUND_KEY),
+      window.localStorage.getItem(
+        buildScopedStorageKey(TARGET_ALARM_SOUND_KEY, activeSoundScopeKey),
+      ),
       'crystal_target',
     );
   } catch {
@@ -117,7 +132,10 @@ export function getSavedTargetAlarmSound(): AlarmSoundId {
 
 export function setSavedTargetAlarmSound(soundId: AlarmSoundId): void {
   try {
-    window.localStorage.setItem(TARGET_ALARM_SOUND_KEY, soundId);
+    window.localStorage.setItem(
+      buildScopedStorageKey(TARGET_ALARM_SOUND_KEY, activeSoundScopeKey),
+      soundId,
+    );
   } catch {
     // Ignore
   }
@@ -126,7 +144,9 @@ export function setSavedTargetAlarmSound(soundId: AlarmSoundId): void {
 export function getSavedStopAlarmSound(): AlarmSoundId {
   try {
     return normalizeAlarmSoundId(
-      window.localStorage.getItem(STOP_ALARM_SOUND_KEY),
+      window.localStorage.getItem(
+        buildScopedStorageKey(STOP_ALARM_SOUND_KEY, activeSoundScopeKey),
+      ),
       'urgent_stop',
     );
   } catch {
@@ -136,7 +156,10 @@ export function getSavedStopAlarmSound(): AlarmSoundId {
 
 export function setSavedStopAlarmSound(soundId: AlarmSoundId): void {
   try {
-    window.localStorage.setItem(STOP_ALARM_SOUND_KEY, soundId);
+    window.localStorage.setItem(
+      buildScopedStorageKey(STOP_ALARM_SOUND_KEY, activeSoundScopeKey),
+      soundId,
+    );
   } catch {
     // Ignore
   }

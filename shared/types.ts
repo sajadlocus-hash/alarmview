@@ -450,6 +450,7 @@ export interface SessionChecklistItem {
 
 export interface TradingSessionsState {
   timezoneMode: SessionTimezoneMode;
+  includeWeekends: boolean;
   sessionNotes: Record<TradingSessionId, string>;
   sessionChecklists: Record<TradingSessionId, SessionChecklistItem[]>;
   alertOnOpen: Record<TradingSessionId, boolean>;
@@ -472,6 +473,16 @@ export interface ScenarioConditionCheck {
   id: string;
   text: string;
   met: boolean;
+}
+
+export interface ScenarioBranch {
+  id: string;
+  key: string; // 'A', 'B', 'C', 'D', ...
+  title: string;
+  condition: string;
+  image?: string;
+  images?: string[];
+  priceLevel?: number | null;
 }
 
 export interface TradeScenario {
@@ -505,6 +516,7 @@ export interface TradeScenario {
   planAImage?: string;
   planBImage?: string;
   planCImage?: string;
+  branches?: ScenarioBranch[];
   executedPlan: 'none' | 'plan_a' | 'plan_b' | 'plan_c';
   reviewNote: string;
   createdAt: string;

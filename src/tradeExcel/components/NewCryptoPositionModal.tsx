@@ -178,6 +178,62 @@ function toOptNum(val: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+function arePartialClosesEqual(
+  a: CryptoPartialClose[],
+  b: CryptoPartialClose[],
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.id !== y.id ||
+      x.percent !== y.percent ||
+      x.price !== y.price ||
+      x.fee !== y.fee ||
+      x.note !== y.note
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const ModalDatalists = React.memo(function ModalDatalists({
+  mindsetPresets,
+}: {
+  mindsetPresets: readonly string[];
+}) {
+  const uniqueMindsets = useMemo(
+    () => Array.from(new Set([...mindsetPresets, ...CRYPTO_MINDSETS])),
+    [mindsetPresets],
+  );
+  return (
+    <>
+      <datalist id="modal-exchanges">
+        {CRYPTO_EXCHANGES.map((x) => (
+          <option key={x} value={x} />
+        ))}
+      </datalist>
+      <datalist id="modal-coins">
+        {CRYPTO_COINS.map((x) => (
+          <option key={x} value={x} />
+        ))}
+      </datalist>
+      <datalist id="modal-strategies">
+        {CRYPTO_STRATEGIES.map((s) => (
+          <option key={s} value={s} />
+        ))}
+      </datalist>
+      <datalist id="modal-mindsets">
+        {uniqueMindsets.map((m) => (
+          <option key={m} value={m} />
+        ))}
+      </datalist>
+    </>
+  );
+});
+
 export function NewCryptoPositionModal({
   isOpen,
   positionNumber,
@@ -276,7 +332,7 @@ export function NewCryptoPositionModal({
           editingRow.margin === toOptNum(form.margin) &&
           editingRow.leverage === toOptNum(form.leverage) &&
           editingRow.fee === toOptNum(form.fee) &&
-          JSON.stringify(editingRow.partialCloses ?? []) === JSON.stringify(parsedPartials);
+          arePartialClosesEqual(editingRow.partialCloses ?? [], parsedPartials);
         return inputsUnchanged ? editingRow.manualPnl : null;
       })(),
       images: form.images,
@@ -619,7 +675,7 @@ export function NewCryptoPositionModal({
       aria-modal="true"
       aria-labelledby="modal-position-title"
       onPaste={handleModalPaste}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/75 backdrop-blur-[2px] overflow-y-auto p-3 md:pt-8 md:pb-8"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/75 overflow-y-auto p-3 md:pt-8 md:pb-8"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -785,11 +841,6 @@ export function NewCryptoPositionModal({
                   onChange={(e) => update('exchange', e.target.value)}
                   className={inputCls}
                 />
-                <datalist id="modal-exchanges">
-                  {CRYPTO_EXCHANGES.map((x) => (
-                    <option key={x} value={x} />
-                  ))}
-                </datalist>
               </div>
 
               <div>
@@ -805,11 +856,6 @@ export function NewCryptoPositionModal({
                   onChange={(e) => update('coin', e.target.value)}
                   className={`${inputCls} uppercase font-mono-num`}
                 />
-                <datalist id="modal-coins">
-                  {CRYPTO_COINS.map((x) => (
-                    <option key={x} value={x} />
-                  ))}
-                </datalist>
               </div>
 
               <div>
@@ -839,11 +885,6 @@ export function NewCryptoPositionModal({
                   onChange={(e) => update('strategy', e.target.value)}
                   className={inputCls}
                 />
-                <datalist id="modal-strategies">
-                  {CRYPTO_STRATEGIES.map((s) => (
-                    <option key={s} value={s} />
-                  ))}
-                </datalist>
               </div>
 
               <div>
@@ -992,13 +1033,6 @@ export function NewCryptoPositionModal({
                   onChange={(e) => update('mindset', e.target.value)}
                   className={inputCls}
                 />
-                <datalist id="modal-mindsets">
-                  {Array.from(
-                    new Set([...t.mindsetPresets, ...CRYPTO_MINDSETS])
-                  ).map((m) => (
-                    <option key={m} value={m} />
-                  ))}
-                </datalist>
               </div>
             </div>
 
@@ -1666,6 +1700,7 @@ export function NewCryptoPositionModal({
             </button>
           </div>
         </form>
+        <ModalDatalists mindsetPresets={t.mindsetPresets} />
       </div>
     </div>
   );

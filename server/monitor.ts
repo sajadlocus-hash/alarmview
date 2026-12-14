@@ -157,10 +157,6 @@ function resolveTelegramDeliveryChatId(ownerChatId?: string): string | undefined
   if (trimmed && NUMERIC_TG_CHAT_ID_REGEX.test(trimmed)) {
     return trimmed;
   }
-  if (!trimmed || trimmed.startsWith('ws_') || trimmed === '__unowned__' || trimmed === 'local') {
-    const active = getActiveChatId();
-    return active || undefined;
-  }
   return undefined;
 }
 
@@ -240,8 +236,11 @@ async function sendHtmlWithOptionalChart(options: {
     };
   }
 
+  const allowMirror = Boolean(deliveryChatId && deliveryChatId === getActiveChatId());
   if (options.alarm.textOnly) {
-    const res = await sendTelegramMessage(options.html, deliveryChatId);
+    const res = await sendTelegramMessage(options.html, deliveryChatId, undefined, prefs.language, {
+      allowChannelMirror: allowMirror,
+    });
     return { ...res, png: null };
   }
 
@@ -276,11 +275,22 @@ async function sendHtmlWithOptionalChart(options: {
       png,
       options.html,
       deliveryChatId,
+      undefined,
+      prefs.language,
+      undefined,
+      undefined,
+      { allowChannelMirror: allowMirror },
     );
     if (photoRes.ok) return { ...photoRes, png };
   }
 
-  const fallbackRes = await sendTelegramMessage(options.html, deliveryChatId);
+  const fallbackRes = await sendTelegramMessage(
+    options.html,
+    deliveryChatId,
+    undefined,
+    prefs.language,
+    { allowChannelMirror: allowMirror },
+  );
   return { ...fallbackRes, png: png ?? null };
 }
 
@@ -739,7 +749,7 @@ export async function dispatchAlarmCreatedNotification(
       showSma7: alarm.showSma7,
       showRsi: alarm.showRsi,
       currentPrice,
-      forceRefresh: true,
+      forceRefresh: false,
     },
   );
 
@@ -887,7 +897,7 @@ export async function dispatchAlarmMovedNotification(
       showSma7: alarm.showSma7,
       showRsi: alarm.showRsi,
       currentPrice,
-      forceRefresh: true,
+      forceRefresh: false,
     },
   );
 
@@ -1263,6 +1273,9 @@ export function buildSessionAlarmHtml(opts: {
     .join('\n');
   const trimmedNote = notes.trim().slice(0, 500);
 
+  const weekendTagEn = status.isCalendarWeekend ? ' (24/7 Weekend Schedule)' : '';
+  const weekendTagFa = status.isCalendarWeekend ? ' (۲۴/۷ · تعطیلات بازار)' : '';
+
   if (lang === 'en') {
     const header =
       kind === 'open'
@@ -1270,8 +1283,8 @@ export function buildSessionAlarmHtml(opts: {
         : `⏰ <b>Pre-Session Alert${testTag} — ${escapeTelegramHtml(cfg.nameEn)}</b>`;
     const timingLine =
       kind === 'open'
-        ? '• Status: <b>Market session is now OPEN</b>'
-        : `• Countdown: <b>Opens in ${leadMinutes} minute${leadMinutes === 1 ? '' : 's'}</b>`;
+        ? `• Status: <b>Market session is now OPEN${weekendTagEn}</b>`
+        : `• Countdown: <b>Opens in ${leadMinutes} minute${leadMinutes === 1 ? '' : 's'}${weekendTagEn}</b>`;
     return [
       header,
       timingLine,
@@ -1291,8 +1304,8 @@ export function buildSessionAlarmHtml(opts: {
       : `⏰ <b>یادآور پیش از سشن${testTag} — ${escapeTelegramHtml(cfg.nameFa)}</b>`;
   const timingLine =
     kind === 'open'
-      ? '• وضعیت: <b>این سشن هم‌اکنون باز شد</b>'
-      : `• زمان باقی‌مانده: <b>${leadMinutes} دقیقه تا باز شدن سشن</b>`;
+      ? `• وضعیت: <b>این سشن هم‌اکنون باز شد${weekendTagFa}</b>`
+      : `• زمان باقی‌مانده: <b>${leadMinutes} دقیقه تا باز شدن سشن${weekendTagFa}</b>`;
   return [
     header,
     timingLine,
@@ -1334,8 +1347,11 @@ export async function dispatchSessionAlertMessage(opts: {
   }
 
   const html = buildSessionAlarmHtml(opts);
+  const allowMirror = Boolean(deliveryChatId && deliveryChatId === getActiveChatId());
   const tgRes = deliveryChatId
-    ? await sendTelegramMessage(html, deliveryChatId, undefined, opts.lang)
+    ? await sendTelegramMessage(html, deliveryChatId, undefined, opts.lang, {
+        allowChannelMirror: allowMirror,
+      })
     : {
         ok: false,
         detail:
@@ -1365,12 +1381,48 @@ export async function dispatchSessionAlertMessage(opts: {
 
 const PRE_OPEN_TRIGGER_WINDOW_SEC = 75;
 const OPEN_TRIGGER_WINDOW_SEC = 90;
+const DELIVERY_DEDUPE_TTL_MS = 36 * 60 * 60 * 1000;
+const dispatchedSessionDeliveryGuard = new Map<string, number>();
+const dispatchedMacroDeliveryGuard = new Map<string, number>();
 let sessionTickRunning = false;
+
+function hasDeliveryGuardFired(
+  guard: Map<string, number>,
+  key: string,
+  nowMs: number,
+): boolean {
+  const ts = guard.get(key);
+  if (ts === undefined) return false;
+  if (nowMs - ts > DELIVERY_DEDUPE_TTL_MS) {
+    guard.delete(key);
+    return false;
+  }
+  return true;
+}
+
+function markDeliveryGuardFired(
+  guard: Map<string, number>,
+  key: string,
+  nowMs: number,
+): void {
+  if (guard.size > 1500) {
+    for (const [k, ts] of guard.entries()) {
+      if (nowMs - ts > DELIVERY_DEDUPE_TTL_MS) guard.delete(k);
+    }
+    while (guard.size > 1500) {
+      const oldest = guard.keys().next().value;
+      if (oldest === undefined) break;
+      guard.delete(oldest);
+    }
+  }
+  guard.set(key, nowMs);
+}
 
 export async function evaluateSessionAlarmsTick(now = new Date()): Promise<number> {
   if (sessionTickRunning) return 0;
   sessionTickRunning = true;
   let dispatched = 0;
+  const nowMs = now.getTime();
 
   try {
     const workspaces = listSessionAlarmWorkspaces();
@@ -1380,9 +1432,10 @@ export async function evaluateSessionAlarmsTick(now = new Date()): Promise<numbe
     const getStatusFor = (
       cfg: SessionDefinition,
       tzMode: SessionTimezoneMode,
+      weekdayOnly: boolean,
     ): ComputedWindowStatus => {
       const displayTz = resolveDisplayTimeZoneName(tzMode, 'Asia/Tehran');
-      const cacheKey = `${cfg.id}:${displayTz}`;
+      const cacheKey = `${cfg.id}:${displayTz}:${weekdayOnly ? 'wd' : '247'}`;
       const existing = statusCache.get(cacheKey);
       if (existing) return existing;
       const displayOffsetMin = getZoneOffsetMinutes(now, displayTz);
@@ -1394,7 +1447,7 @@ export async function evaluateSessionAlarmsTick(now = new Date()): Promise<numbe
         cfg.closeHour,
         cfg.closeMinute,
         displayOffsetMin,
-        true,
+        weekdayOnly,
       );
       statusCache.set(cacheKey, computed);
       return computed;
@@ -1403,9 +1456,12 @@ export async function evaluateSessionAlarmsTick(now = new Date()): Promise<numbe
     for (const ws of workspaces) {
       const { workspaceKey, tradingSessions, language } = ws;
       const tzMode = tradingSessions.timezoneMode;
+      const weekdayOnly = !(tradingSessions.includeWeekends ?? true);
+      const deliveryChatId = resolveTelegramDeliveryChatId(workspaceKey);
+      const deliveryScopeKey = deliveryChatId || workspaceKey;
 
       for (const cfg of SESSION_DEFINITIONS) {
-        const status = getStatusFor(cfg, tzMode);
+        const status = getStatusFor(cfg, tzMode, weekdayOnly);
         const notes = tradingSessions.sessionNotes?.[cfg.id] ?? '';
         const checklist = tradingSessions.sessionChecklists?.[cfg.id] ?? [];
 
@@ -1419,8 +1475,19 @@ export async function evaluateSessionAlarmsTick(now = new Date()): Promise<numbe
             status.secondsUntilNextOpen > Math.max(0, leadSec - PRE_OPEN_TRIGGER_WINDOW_SEC)
           ) {
             const fireKey = `${cfg.id}:pre:${leadMin}:${status.nextOpenDateKey}`;
-            if (!hasSessionAlertFired(workspaceKey, fireKey)) {
+            const deliveryGuardKey = `${deliveryScopeKey}:${fireKey}`;
+            const alreadyFired =
+              hasDeliveryGuardFired(dispatchedSessionDeliveryGuard, deliveryGuardKey, nowMs) ||
+              hasSessionAlertFired(workspaceKey, fireKey) ||
+              (deliveryChatId !== undefined &&
+                deliveryChatId !== workspaceKey &&
+                hasSessionAlertFired(deliveryChatId, fireKey));
+            if (!alreadyFired) {
+              markDeliveryGuardFired(dispatchedSessionDeliveryGuard, deliveryGuardKey, nowMs);
               markSessionAlertFired(workspaceKey, fireKey);
+              if (deliveryChatId && deliveryChatId !== workspaceKey) {
+                markSessionAlertFired(deliveryChatId, fireKey);
+              }
               dispatched += 1;
               enqueueAlertDispatch(async () => {
                 await dispatchSessionAlertMessage({
@@ -1447,8 +1514,19 @@ export async function evaluateSessionAlarmsTick(now = new Date()): Promise<numbe
           status.secondsSinceTodayOpen <= OPEN_TRIGGER_WINDOW_SEC
         ) {
           const fireKey = `${cfg.id}:open:${status.localDateKey}`;
-          if (!hasSessionAlertFired(workspaceKey, fireKey)) {
+          const deliveryGuardKey = `${deliveryScopeKey}:${fireKey}`;
+          const alreadyFired =
+            hasDeliveryGuardFired(dispatchedSessionDeliveryGuard, deliveryGuardKey, nowMs) ||
+            hasSessionAlertFired(workspaceKey, fireKey) ||
+            (deliveryChatId !== undefined &&
+              deliveryChatId !== workspaceKey &&
+              hasSessionAlertFired(deliveryChatId, fireKey));
+          if (!alreadyFired) {
+            markDeliveryGuardFired(dispatchedSessionDeliveryGuard, deliveryGuardKey, nowMs);
             markSessionAlertFired(workspaceKey, fireKey);
+            if (deliveryChatId && deliveryChatId !== workspaceKey) {
+              markSessionAlertFired(deliveryChatId, fireKey);
+            }
             dispatched += 1;
             enqueueAlertDispatch(async () => {
               await dispatchSessionAlertMessage({
@@ -1592,8 +1670,11 @@ export async function dispatchMacroNewsAlertMessage(opts: {
   }
 
   const html = buildMacroNewsAlarmHtml(opts);
+  const allowMirror = Boolean(deliveryChatId && deliveryChatId === getActiveChatId());
   let tgRes = deliveryChatId
-    ? await sendTelegramMessage(html, deliveryChatId, undefined, opts.lang)
+    ? await sendTelegramMessage(html, deliveryChatId, undefined, opts.lang, {
+        allowChannelMirror: allowMirror,
+      })
     : {
         ok: false,
         detail:
@@ -1604,7 +1685,9 @@ export async function dispatchMacroNewsAlertMessage(opts: {
 
   if (deliveryChatId && !tgRes.ok) {
     await new Promise((resolve) => setTimeout(resolve, 1500));
-    tgRes = await sendTelegramMessage(html, deliveryChatId, undefined, opts.lang);
+    tgRes = await sendTelegramMessage(html, deliveryChatId, undefined, opts.lang, {
+      allowChannelMirror: allowMirror,
+    });
   }
 
   addLog({
@@ -1649,6 +1732,8 @@ export async function evaluateMacroNewsAlarmsTick(now = new Date()): Promise<num
       const { workspaceKey, macroNewsAlarms, language } = ws;
       const tzMode = macroNewsAlarms.timezoneMode;
       const globalNote = macroNewsAlarms.globalNote?.trim() ?? '';
+      const deliveryChatId = resolveTelegramDeliveryChatId(workspaceKey);
+      const deliveryScopeKey = deliveryChatId || workspaceKey;
 
       for (const ev of events) {
         const override = macroNewsAlarms.eventOverrides?.[ev.id];
@@ -1668,8 +1753,19 @@ export async function evaluateMacroNewsAlarmsTick(now = new Date()): Promise<num
             const windowMinSec = Math.max(5, leadSec - MACRO_PRE_TRIGGER_WINDOW_SEC);
             if (diffSec <= leadSec && diffSec > windowMinSec) {
               const fireKey = `${ev.id}:pre:${leadMin}`;
-              if (!hasMacroAlertFired(workspaceKey, fireKey)) {
+              const deliveryGuardKey = `${deliveryScopeKey}:${fireKey}`;
+              const alreadyFired =
+                hasDeliveryGuardFired(dispatchedMacroDeliveryGuard, deliveryGuardKey, nowMs) ||
+                hasMacroAlertFired(workspaceKey, fireKey) ||
+                (deliveryChatId !== undefined &&
+                  deliveryChatId !== workspaceKey &&
+                  hasMacroAlertFired(deliveryChatId, fireKey));
+              if (!alreadyFired) {
+                markDeliveryGuardFired(dispatchedMacroDeliveryGuard, deliveryGuardKey, nowMs);
                 markMacroAlertFired(workspaceKey, fireKey);
+                if (deliveryChatId && deliveryChatId !== workspaceKey) {
+                  markMacroAlertFired(deliveryChatId, fireKey);
+                }
                 dispatched += 1;
                 enqueueAlertDispatch(async () => {
                   await dispatchMacroNewsAlertMessage({
@@ -1694,8 +1790,19 @@ export async function evaluateMacroNewsAlarmsTick(now = new Date()): Promise<num
           secondsSinceStart <= MACRO_START_TRIGGER_WINDOW_SEC
         ) {
           const fireKey = `${ev.id}:start`;
-          if (!hasMacroAlertFired(workspaceKey, fireKey)) {
+          const deliveryGuardKey = `${deliveryScopeKey}:${fireKey}`;
+          const alreadyFired =
+            hasDeliveryGuardFired(dispatchedMacroDeliveryGuard, deliveryGuardKey, nowMs) ||
+            hasMacroAlertFired(workspaceKey, fireKey) ||
+            (deliveryChatId !== undefined &&
+              deliveryChatId !== workspaceKey &&
+              hasMacroAlertFired(deliveryChatId, fireKey));
+          if (!alreadyFired) {
+            markDeliveryGuardFired(dispatchedMacroDeliveryGuard, deliveryGuardKey, nowMs);
             markMacroAlertFired(workspaceKey, fireKey);
+            if (deliveryChatId && deliveryChatId !== workspaceKey) {
+              markMacroAlertFired(deliveryChatId, fireKey);
+            }
             dispatched += 1;
             enqueueAlertDispatch(async () => {
               await dispatchMacroNewsAlertMessage({
@@ -1847,8 +1954,11 @@ export async function dispatchPortfolioStopLossNotification(opts: {
     triggerPrice: opts.triggerPrice,
     lang,
   });
+  const allowMirror = Boolean(deliveryChatId && deliveryChatId === getActiveChatId());
   const tgRes = deliveryChatId
-    ? await sendTelegramMessage(html, deliveryChatId, undefined, lang)
+    ? await sendTelegramMessage(html, deliveryChatId, undefined, lang, {
+        allowChannelMirror: allowMirror,
+      })
     : {
         ok: false,
         detail:
@@ -2068,8 +2178,11 @@ export async function dispatchPortfolioTargetNotification(opts: {
     triggerPrice: opts.triggerPrice,
     lang,
   });
+  const allowMirror = Boolean(deliveryChatId && deliveryChatId === getActiveChatId());
   const tgRes = deliveryChatId
-    ? await sendTelegramMessage(html, deliveryChatId, undefined, lang)
+    ? await sendTelegramMessage(html, deliveryChatId, undefined, lang, {
+        allowChannelMirror: allowMirror,
+      })
     : {
         ok: false,
         detail:

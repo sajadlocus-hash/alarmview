@@ -255,6 +255,7 @@ export const DEFAULT_SETTINGS: WorkbookSettings = {
     live: 10000,
     backtest: 10000,
     forward: 10000,
+    prop: 10000,
   },
   defaultRiskPercent: 1,
   defaultFee: 0,

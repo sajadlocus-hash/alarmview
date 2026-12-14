@@ -1633,52 +1633,56 @@ export async function renderAlarmChartPng(options: {
 export async function stampScenarioPlanBadge(opts: {
   buffer: Buffer;
   mimeType: string;
-  planKey: 'A' | 'B' | 'C';
+  planKey: string;
 }): Promise<{ buffer: Buffer; mimeType: string; fileName: string } | null> {
   try {
-    const { data: baseBuffer, info } = await sharp(opts.buffer)
+    const { data: rawBuffer, info } = await sharp(opts.buffer)
       .rotate()
-      .resize({ width: 1600, withoutEnlargement: true })
-      .png()
+      .resize({ width: 1280, withoutEnlargement: true })
+      .ensureAlpha()
+      .raw()
       .toBuffer({ resolveWithObject: true });
 
     const width = info.width;
     const height = info.height;
     if (!width || !height) return null;
 
-    const themeMap: Record<
-      'A' | 'B' | 'C',
-      { fill: string; stroke: string; dot: string; label: string }
-    > = {
-      A: { fill: 'rgba(6, 78, 59, 0.94)', stroke: '#34D399', dot: '#6EE7B7', label: 'PLAN A' },
-      B: { fill: 'rgba(120, 53, 15, 0.94)', stroke: '#FBBF24', dot: '#FDE047', label: 'PLAN B' },
-      C: { fill: 'rgba(12, 74, 110, 0.94)', stroke: '#38BDF8', dot: '#7DD3FC', label: 'PLAN C' },
-    };
-    const badge = themeMap[opts.planKey];
+    const cleanKey = (opts.planKey || 'A').trim().toUpperCase().slice(0, 2) || 'A';
+    const palette = [
+      { fill: 'rgba(6, 78, 59, 0.94)', stroke: '#34D399', dot: '#6EE7B7' },
+      { fill: 'rgba(120, 53, 15, 0.94)', stroke: '#FBBF24', dot: '#FDE047' },
+      { fill: 'rgba(12, 74, 110, 0.94)', stroke: '#38BDF8', dot: '#7DD3FC' },
+      { fill: 'rgba(76, 29, 149, 0.94)', stroke: '#A78BFA', dot: '#DDD6FE' },
+      { fill: 'rgba(136, 19, 55, 0.94)', stroke: '#FB7185', dot: '#FECDD3' },
+      { fill: 'rgba(19, 78, 74, 0.94)', stroke: '#2DD4BF', dot: '#99F6E4' },
+    ];
+    const keyIdx = Math.max(0, cleanKey.charCodeAt(0) - 65) % palette.length;
+    const colors = palette[keyIdx] ?? palette[0];
+    const badge = { ...colors, label: `SCENARIO ${cleanKey}` };
 
-    const rawBadgeH = Math.max(30, Math.min(68, Math.round(Math.min(width, height) * 0.072)));
-    const maxAllowedW = Math.max(80, width - 20);
-    const badgeW = Math.min(maxAllowedW, Math.round(rawBadgeH * 3.45));
-    const badgeH = Math.min(Math.max(24, height - 20), Math.round(badgeW / 3.45));
+    const rawBadgeH = Math.max(30, Math.min(64, Math.round(Math.min(width, height) * 0.072)));
+    const maxAllowedW = Math.max(100, width - 20);
+    const badgeW = Math.min(maxAllowedW, Math.round(rawBadgeH * 4.95));
+    const badgeH = Math.min(Math.max(24, height - 20), Math.round(badgeW / 4.95));
     const pad = 6;
     const svgW = badgeW + pad * 2;
     const svgH = badgeH + pad * 2;
 
     const rx = Math.round(badgeH / 2);
     const strokeW = Math.max(2, Math.round(badgeH * 0.055));
-    const dotR = Math.max(4, Math.round(badgeH * 0.145));
-    const dotCx = pad + Math.round(badgeH * 0.56);
+    const dotR = Math.max(4, Math.round(badgeH * 0.14));
+    const dotCx = pad + Math.round(badgeH * 0.54);
     const dotCy = pad + Math.round(badgeH / 2);
-    const fontSize = Math.max(13, Math.round(badgeH * 0.52));
-    const textX = dotCx + dotR + Math.round(badgeH * 0.24);
-    const textY = pad + Math.round(badgeH * 0.68);
+    const fontSize = Math.max(12, Math.round(badgeH * 0.44));
+    const textX = dotCx + dotR + Math.round(badgeH * 0.22);
+    const textY = pad + Math.round(badgeH * 0.66);
 
     const badgeSvg = [
       `<svg xmlns="http://www.w3.org/2000/svg" width="${svgW}" height="${svgH}" viewBox="0 0 ${svgW} ${svgH}">`,
       `<rect x="${pad + 2}" y="${pad + 3}" width="${badgeW}" height="${badgeH}" rx="${rx}" fill="rgba(0,0,0,0.55)" />`,
       `<rect x="${pad}" y="${pad}" width="${badgeW}" height="${badgeH}" rx="${rx}" fill="${badge.fill}" stroke="${badge.stroke}" stroke-width="${strokeW}" />`,
       `<circle cx="${dotCx}" cy="${dotCy}" r="${dotR}" fill="${badge.dot}" />`,
-      `<text x="${textX}" y="${textY}" fill="#FFFFFF" font-family="${FONT_FAMILY_STACK}" font-size="${fontSize}" font-weight="700" letter-spacing="1">${badge.label}</text>`,
+      `<text x="${textX}" y="${textY}" fill="#FFFFFF" font-family="${FONT_FAMILY_STACK}" font-size="${fontSize}" font-weight="700" letter-spacing="0.8">${badge.label}</text>`,
       `</svg>`,
     ].join('');
 
@@ -1692,23 +1696,22 @@ export async function stampScenarioPlanBadge(opts: {
     const left = Math.max(0, Math.round((width - svgW) / 2));
     const top = Math.max(4, Math.round(height * 0.016));
 
-    let outBuffer = await sharp(baseBuffer)
+    const outBuffer = await sharp(rawBuffer, {
+      raw: {
+        width,
+        height,
+        channels: info.channels,
+      },
+    })
       .composite([{ input: badgePng, top, left }])
-      .png({ compressionLevel: 6 })
+      .flatten({ background: '#0b101b' })
+      .jpeg({ quality: 88 })
       .toBuffer();
-
-    let outMime = 'image/png';
-    let outName = `plan-${opts.planKey.toLowerCase()}.png`;
-    if (outBuffer.length > 8_000_000) {
-      outBuffer = await sharp(outBuffer).jpeg({ quality: 92 }).toBuffer();
-      outMime = 'image/jpeg';
-      outName = `plan-${opts.planKey.toLowerCase()}.jpg`;
-    }
 
     return {
       buffer: outBuffer,
-      mimeType: outMime,
-      fileName: outName,
+      mimeType: 'image/jpeg',
+      fileName: `plan-${cleanKey.toLowerCase()}.jpg`,
     };
   } catch (err) {
     console.error('Failed to stamp scenario plan badge:', err);

@@ -379,6 +379,7 @@ const concurrencyWaiters: Array<() => void> = [];
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
 let syncInFlight = false;
 let lastRecoveryCheckAt = 0;
+let hasLoggedNoRunnableWarning = false;
 let syncCollectorFn: ((force: boolean) => Promise<void>) | null = null;
 
 // Shared market snapshot served to all Telegram Mini App users
@@ -2944,6 +2945,54 @@ async function runPeriodicRecoveryCheck(): Promise<void> {
   }
 }
 
+function hasRunnableLcwProfile(): boolean {
+  const candidates = resolveCandidateOrder();
+  if (runtimeConfig.selectionMode === 'manual') {
+    return candidates.some((p) => {
+      if (!p.enabled) return false;
+      if (p.status === 'INVALID' || p.status === 'EXHAUSTED' || p.status === 'DISABLED') {
+        return false;
+      }
+      if (
+        p.status === 'RATE LIMITED' &&
+        p.rateLimitedUntil &&
+        p.rateLimitedUntil.getTime() > Date.now()
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }
+  return candidates.length > 0;
+}
+
+function getUnavailableSyncBackoffMs(): number {
+  const baseMs = Math.max(5, runtimeConfig.refreshIntervalSeconds) * 1000;
+  const now = Date.now();
+  const enabled = runtimeProfiles.filter((p) => p.enabled);
+  if (enabled.length === 0) return Math.max(baseMs, 300_000);
+
+  let soonestRateLimitMs = Infinity;
+  let hasOffline = false;
+  for (const p of enabled) {
+    if (p.status === 'RATE LIMITED' && p.rateLimitedUntil) {
+      const wait = p.rateLimitedUntil.getTime() - now;
+      if (wait > 0 && wait < soonestRateLimitMs) {
+        soonestRateLimitMs = wait;
+      }
+    } else if (p.status === 'OFFLINE') {
+      hasOffline = true;
+    }
+  }
+  if (Number.isFinite(soonestRateLimitMs)) {
+    return Math.min(300_000, Math.max(baseMs, soonestRateLimitMs + 1000));
+  }
+  if (hasOffline) {
+    return Math.max(baseMs, 60_000);
+  }
+  return Math.max(baseMs, 300_000);
+}
+
 async function runSyncCycle(force: boolean): Promise<void> {
   if (syncInFlight || !syncCollectorFn) return;
   syncInFlight = true;
@@ -2953,6 +3002,17 @@ async function runSyncCycle(force: boolean): Promise<void> {
     if (!runtimeProfiles.some((p) => p.enabled)) return;
 
     await runPeriodicRecoveryCheck();
+    if (!force && !hasRunnableLcwProfile()) {
+      if (!hasLoggedNoRunnableWarning) {
+        hasLoggedNoRunnableWarning = true;
+        console.warn(
+          '[LCW Collector] Pausing automatic sync cycles: all enabled LiveCoinWatch API profiles are currently invalid, exhausted, or rate-limited.',
+        );
+      }
+      return;
+    }
+
+    hasLoggedNoRunnableWarning = false;
     await syncCollectorFn(force);
     broadcastMarketUpdate();
   } catch (err) {
@@ -2973,7 +3033,9 @@ export function rescheduleBackgroundSync(): void {
   }
   if (!runtimeConfig.syncRunning || !syncCollectorFn) return;
 
-  const intervalMs = Math.max(5, runtimeConfig.refreshIntervalSeconds) * 1000;
+  const intervalMs = hasRunnableLcwProfile()
+    ? Math.max(5, runtimeConfig.refreshIntervalSeconds) * 1000
+    : getUnavailableSyncBackoffMs();
   syncTimer = setTimeout(async () => {
     await runSyncCycle(false);
     if (runtimeConfig.syncRunning) {

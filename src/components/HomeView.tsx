@@ -19,7 +19,8 @@ import {
   Send,
   Wallet,
 } from 'lucide-react';
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { normalizeUserScopeKey } from '../lib/scopedStorage';
 import type {
   AppLanguage,
   ChartInterval,
@@ -44,6 +45,7 @@ import CoinBadge from './CoinBadge';
 
 interface HomeViewProps {
   lang: AppLanguage;
+  userScopeKey?: string;
   authHeaders: (extra?: Record<string, string>) => Record<string, string>;
   authUser: TelegramUser | null;
   watchlist: WatchlistAsset[];
@@ -75,10 +77,11 @@ interface HomeWidgetsCache {
   macro: MacroDashboardResponse | null;
 }
 
-let homeWidgetsCache: HomeWidgetsCache | null = null;
+const homeWidgetsCache = new Map<string, HomeWidgetsCache>();
 
 function HomeView({
   lang,
+  userScopeKey,
   authHeaders,
   authUser,
   watchlist,
@@ -89,21 +92,26 @@ function HomeView({
   onNavigateTab,
   onSelectSymbolAndChart,
 }: HomeViewProps) {
+  const scopeKey = normalizeUserScopeKey(userScopeKey);
+  const authHeadersRef = useRef(authHeaders);
+  authHeadersRef.current = authHeaders;
+  const cached = homeWidgetsCache.get(scopeKey);
+
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [portfolios, setPortfolios] = useState<CryptoPortfolio[]>(
-    () => homeWidgetsCache?.portfolios ?? [],
+    () => cached?.portfolios ?? [],
   );
   const [activePortfolioId, setActivePortfolioId] = useState<string>(
-    () => homeWidgetsCache?.activePortfolioId ?? '',
+    () => cached?.activePortfolioId ?? '',
   );
   const [portfolioTickers, setPortfolioTickers] = useState<MarketTicker[]>(
-    () => homeWidgetsCache?.portfolioTickers ?? [],
+    () => cached?.portfolioTickers ?? [],
   );
   const [scenarios, setScenarios] = useState<TradeScenario[]>(
-    () => homeWidgetsCache?.scenarios ?? [],
+    () => cached?.scenarios ?? [],
   );
   const [macro, setMacro] = useState<MacroDashboardResponse | null>(
-    () => homeWidgetsCache?.macro ?? null,
+    () => cached?.macro ?? null,
   );
 
   useEffect(() => {
@@ -115,7 +123,7 @@ function HomeView({
 
   const loadWidgets = useCallback(
     async (signal?: AbortSignal) => {
-      const headers = authHeaders();
+      const headers = authHeadersRef.current();
       const [pfRes, scRes, nwRes] = await Promise.allSettled([
         fetch('/api/portfolios', { headers, signal }),
         fetch('/api/scenarios', { headers, signal }),
@@ -124,11 +132,12 @@ function HomeView({
 
       if (signal?.aborted) return;
 
-      let nextPortfolios = homeWidgetsCache?.portfolios ?? [];
-      let nextActiveId = homeWidgetsCache?.activePortfolioId ?? '';
-      let nextTickers = homeWidgetsCache?.portfolioTickers ?? [];
-      let nextScenarios = homeWidgetsCache?.scenarios ?? [];
-      let nextMacro = homeWidgetsCache?.macro ?? null;
+      const prevCache = homeWidgetsCache.get(scopeKey);
+      let nextPortfolios = prevCache?.portfolios ?? [];
+      let nextActiveId = prevCache?.activePortfolioId ?? '';
+      let nextTickers = prevCache?.portfolioTickers ?? [];
+      let nextScenarios = prevCache?.scenarios ?? [];
+      let nextMacro = prevCache?.macro ?? null;
 
       if (pfRes.status === 'fulfilled' && pfRes.value.ok) {
         try {
@@ -168,15 +177,15 @@ function HomeView({
         }
       }
 
-      homeWidgetsCache = {
+      homeWidgetsCache.set(scopeKey, {
         portfolios: nextPortfolios,
         activePortfolioId: nextActiveId,
         portfolioTickers: nextTickers,
         scenarios: nextScenarios,
         macro: nextMacro,
-      };
+      });
     },
-    [authHeaders],
+    [scopeKey],
   );
 
   useEffect(() => {
@@ -873,10 +882,12 @@ function HomeView({
                     className="w-full text-start rounded-xl bg-slate-50/90 dark:bg-[#0D0E12] border border-slate-200/80 dark:border-white/[0.06] hover:border-indigo-500/40 px-3 py-2 flex items-center justify-between gap-2 cursor-pointer"
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      <CoinBadge baseAsset={sc.baseAsset} size="xs" />
+                      <span className="w-6 h-6 rounded-lg bg-violet-500/12 border border-violet-500/25 text-violet-600 dark:text-violet-300 flex items-center justify-center shrink-0">
+                        <GitBranch className="w-3.5 h-3.5" />
+                      </span>
                       <div className="min-w-0">
                         <div className="text-xs font-bold text-slate-900 dark:text-zinc-100 truncate">
-                          {sc.baseAsset}/USDT · {sc.title}
+                          {sc.title}
                         </div>
                         {sc.ifCondition && (
                           <div className="text-[11px] text-slate-500 dark:text-[#8E8E93] truncate">

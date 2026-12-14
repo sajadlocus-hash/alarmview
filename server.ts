@@ -1,7 +1,9 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
+import dns from 'node:dns';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import express, {
@@ -9,6 +11,12 @@ import express, {
   type Request,
   type Response,
 } from 'express';
+import sharp from 'sharp';
+
+dns.setDefaultResultOrder('ipv4first');
+if (typeof net.setDefaultAutoSelectFamilyAttemptTimeout === 'function') {
+  net.setDefaultAutoSelectFamilyAttemptTimeout(300);
+}
 import type {
   AlarmCondition,
   AlarmFrequency,
@@ -159,6 +167,7 @@ import {
   notifyTargetUserRoleChange,
   resolveTelegramUserRole,
   sendPublicSiteAccessMessage,
+  sendTelegramDocument,
   sendTelegramMessage,
   sendTelegramPhoto,
   sendTelegramScenarioPackage,
@@ -275,9 +284,6 @@ function resolveTelegramDeliveryTarget(ownerOrWorkspaceId?: string): string | un
   const clean = ownerOrWorkspaceId?.trim();
   if (clean && NUMERIC_TG_ID_REGEX.test(clean)) {
     return clean;
-  }
-  if (!clean || clean.startsWith('ws_') || clean === '__unowned__' || clean === 'local') {
-    return getActiveChatId() || undefined;
   }
   return undefined;
 }
@@ -656,7 +662,7 @@ async function startServer() {
     res.setHeader('X-XSS-Protection', '0');
     next();
   });
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '25mb' }));
   app.use((req: Request, res: Response, next: NextFunction) => {
     const accept = String(req.headers['accept-encoding'] ?? '');
     if (
@@ -702,13 +708,22 @@ async function startServer() {
       }
 
       try {
-        const compressed = zlib.gzipSync(buf, {
-          level: zlib.constants.Z_BEST_SPEED,
-        });
-        res.setHeader('Content-Encoding', 'gzip');
-        res.setHeader('Vary', 'Accept-Encoding');
-        res.setHeader('Content-Length', String(compressed.length));
-        return origSend(compressed);
+        zlib.gzip(
+          buf,
+          { level: zlib.constants.Z_BEST_SPEED },
+          (err, compressed) => {
+            if (res.headersSent) return;
+            if (err || !compressed) {
+              origSend(buf);
+              return;
+            }
+            res.setHeader('Content-Encoding', 'gzip');
+            res.setHeader('Vary', 'Accept-Encoding');
+            res.setHeader('Content-Length', String(compressed.length));
+            origSend(compressed);
+          },
+        );
+        return res;
       } catch {
         return origSend(body);
       }
@@ -1187,20 +1202,26 @@ async function startServer() {
 
       const fresh = req.query.fresh === '1' || req.query.fresh === 'true';
       const tickers = await getLiveTickers(Array.from(assetMap.values()), fresh);
-      const triggeredCount = await evaluateAlarmsWithTickers(tickers, {
-        awaitCandleClose: false,
-      });
-      if (tickers.length > 0) {
-        await evaluatePortfolioStopLossesWithTickers(tickers);
-        await evaluatePortfolioTargetsWithTickers(tickers);
-      }
+      void (async () => {
+        try {
+          await evaluateAlarmsWithTickers(tickers, {
+            awaitCandleClose: false,
+          });
+          if (tickers.length > 0) {
+            await evaluatePortfolioStopLossesWithTickers(tickers);
+            await evaluatePortfolioTargetsWithTickers(tickers);
+          }
+        } catch (evalErr) {
+          console.error('Background ticker evaluation error:', evalErr);
+        }
+      })();
       res.setHeader('Cache-Control', 'no-store');
       res.json({
         tickers,
         watchlist,
         watchlists,
         activeWatchlistId,
-        triggeredCount,
+        triggeredCount: 0,
       });
     } catch (err) {
       res.status(502).json({
@@ -3543,7 +3564,9 @@ async function startServer() {
   app.post('/api/telegram/test', async (req: OptionalAuthRequest, res) => {
     if (!requireOwnerUser(req, res)) return;
     const ownerChatId = resolveOwnerChatId(req);
-    const tgTarget = resolveTelegramDeliveryTarget(ownerChatId);
+    const tgTarget =
+      resolveTelegramDeliveryTarget(ownerChatId) ||
+      (getActiveChatId() || undefined);
     const lang = getRequestLanguage(req);
     const testHtml =
       lang === 'en'
@@ -3586,8 +3609,10 @@ async function startServer() {
 
       const body = (req.body ?? {}) as Record<string, unknown>;
       const rawMode = typeof body.mode === 'string' ? body.mode.trim() : 'live';
-      const mode: 'live' | 'backtest' | 'forward' =
-        rawMode === 'backtest' || rawMode === 'forward' ? rawMode : 'live';
+      const mode: 'live' | 'backtest' | 'forward' | 'prop' =
+        rawMode === 'backtest' || rawMode === 'forward' || rawMode === 'prop'
+          ? rawMode
+          : 'live';
 
       const clampInt = (v: unknown, max = 100000): number => {
         const n = Number(v);
@@ -3629,7 +3654,7 @@ async function startServer() {
 
       const ownerChatId = resolveOwnerChatId(req);
       const tgTarget = resolveTelegramDeliveryTarget(ownerChatId);
-      const lang = getPreferences(ownerChatId).language;
+      const lang = getRequestLanguage(req);
 
       const closedCount = winCount + lossCount + beCount;
       const winRate =
@@ -3647,12 +3672,16 @@ async function startServer() {
             ? 'Backtest'
             : mode === 'forward'
               ? 'Forward Test'
-              : 'Live Journal'
+              : mode === 'prop'
+                ? 'Prop'
+                : 'Live Journal'
           : mode === 'backtest'
             ? 'بک‌تست (Backtest)'
             : mode === 'forward'
               ? 'فوروارد تست (Forward)'
-              : 'ژورنال واقعی (Live)';
+              : mode === 'prop'
+                ? 'پراپ (Prop)'
+                : 'ژورنال واقعی (Live)';
 
       const symbolsLine =
         recentSymbols.length > 0
@@ -3747,6 +3776,229 @@ async function startServer() {
         'site_link_sent',
         `tradeExcel:${mode}`,
         `Sent Trade Excel (${mode}) summary to Telegram`,
+      );
+      res.json({ ok: true, detail: result.detail, log });
+    },
+  );
+
+  app.post(
+    '/api/telegram/send-trade-excel',
+    async (req: OptionalAuthRequest, res) => {
+      if (!requireAuthUser(req, res)) return;
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const rawBase64 =
+        typeof body.base64Data === 'string' ? body.base64Data.trim() : '';
+      const strippedBase64 = rawBase64
+        .replace(/^data:[^;]+;base64,/i, '')
+        .replace(/\s+/g, '');
+
+      if (!strippedBase64 || !/^[A-Za-z0-9+/=]+$/.test(strippedBase64)) {
+        res.status(400).json({
+          ok: false,
+          error: apiMsg(
+            req,
+            'داده فایل اکسل نامعتبر است.',
+            'Invalid Excel file payload.',
+          ),
+        });
+        return;
+      }
+
+      const fileBuffer = Buffer.from(strippedBase64, 'base64');
+      if (
+        fileBuffer.length < 4 ||
+        fileBuffer.length > 15 * 1024 * 1024 ||
+        fileBuffer[0] !== 0x50 ||
+        fileBuffer[1] !== 0x4b
+      ) {
+        res.status(400).json({
+          ok: false,
+          error: apiMsg(
+            req,
+            'فایل ارسال‌شده یک فایل اکسل (.xlsx) معتبر نیست یا حجم آن بیش از ۱۵ مگابایت است.',
+            'Uploaded file is not a valid .xlsx workbook or exceeds 15 MB.',
+          ),
+        });
+        return;
+      }
+
+      const rawFilename =
+        typeof body.filename === 'string' ? body.filename.trim() : '';
+      const cleanNameBase = (rawFilename || 'trade-excel.xlsx')
+        .replace(/[/\\]/g, '_')
+        .replace(/[^\w.\-()+ ]+/g, '_')
+        .slice(0, 110);
+      const safeFilename = cleanNameBase.toLowerCase().endsWith('.xlsx')
+        ? cleanNameBase
+        : `${cleanNameBase || 'trade-excel'}.xlsx`;
+
+      const rawMode = typeof body.mode === 'string' ? body.mode.trim() : 'live';
+      const mode: 'live' | 'backtest' | 'forward' | 'prop' =
+        rawMode === 'backtest' || rawMode === 'forward' || rawMode === 'prop'
+          ? rawMode
+          : 'live';
+
+      const summary =
+        body.summary && typeof body.summary === 'object'
+          ? (body.summary as Record<string, unknown>)
+          : {};
+
+      const clampInt = (v: unknown, max = 100000): number => {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return 0;
+        return Math.max(0, Math.min(max, Math.round(n)));
+      };
+      const clampNum = (v: unknown, limit = 1e12): number => {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return 0;
+        return Math.max(-limit, Math.min(limit, n));
+      };
+      const escapeHtml = (s: string): string =>
+        s
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+
+      const totalTrades = clampInt(summary.totalTrades);
+      const openCount = clampInt(summary.openCount);
+      const winCount = clampInt(summary.winCount);
+      const lossCount = clampInt(summary.lossCount);
+      const beCount = clampInt(summary.beCount);
+      const netPnl = clampNum(summary.netPnl);
+      const initialBalance = Math.max(0, clampNum(summary.initialBalance));
+      const hideAmounts = Boolean(summary.hideAmounts);
+      const scopeLabel =
+        typeof summary.scopeLabel === 'string'
+          ? summary.scopeLabel.trim().slice(0, 48)
+          : '';
+
+      const ownerChatId = resolveOwnerChatId(req);
+      const tgTarget = resolveTelegramDeliveryTarget(ownerChatId);
+      const lang = getRequestLanguage(req);
+
+      const closedCount = winCount + lossCount + beCount;
+      const winRate =
+        closedCount > 0 ? ((winCount / closedCount) * 100).toFixed(1) : '0.0';
+      const roiPct =
+        initialBalance > 0 ? ((netPnl / initialBalance) * 100).toFixed(2) : null;
+      const pnlSign = netPnl > 0 ? '+' : '';
+      const pnlEmoji = netPnl > 0 ? '🟢' : netPnl < 0 ? '🔴' : '⚪️';
+
+      const modeLabel =
+        lang === 'en'
+          ? mode === 'backtest'
+            ? 'Backtest'
+            : mode === 'forward'
+              ? 'Forward Test'
+              : mode === 'prop'
+                ? 'Prop'
+                : 'Live Journal'
+          : mode === 'backtest'
+            ? 'بک‌تست (Backtest)'
+            : mode === 'forward'
+              ? 'فوروارد تست (Forward)'
+              : mode === 'prop'
+                ? 'پراپ (Prop)'
+                : 'ژورنال واقعی (Live)';
+
+      const amountLine = hideAmounts
+        ? lang === 'en'
+          ? `${pnlEmoji} <b>Return:</b> <code>${roiPct !== null ? `${Number(roiPct) >= 0 ? '+' : ''}${roiPct}%` : '—'}</code>`
+          : `${pnlEmoji} <b>بازده درصدی:</b> <code>${roiPct !== null ? `${Number(roiPct) >= 0 ? '+' : ''}${roiPct}%` : '—'}</code>`
+        : lang === 'en'
+          ? `${pnlEmoji} <b>Net PnL:</b> <code>${pnlSign}$${netPnl.toFixed(2)}</code>${roiPct !== null ? `  (<code>${Number(roiPct) >= 0 ? '+' : ''}${roiPct}%</code>)` : ''}`
+          : `${pnlEmoji} <b>سود/زیان خالص:</b> <code>${pnlSign}$${netPnl.toFixed(2)}</code>${roiPct !== null ? `  (<code>${Number(roiPct) >= 0 ? '+' : ''}${roiPct}%</code>)` : ''}`;
+
+      const captionHtml =
+        lang === 'en'
+          ? [
+              `📎 <b>Trade Excel File — ${escapeHtml(modeLabel)}</b>`,
+              scopeLabel ? `📌 <b>Scope:</b> ${escapeHtml(scopeLabel)}` : '',
+              `🧾 <b>Trades:</b> <code>${totalTrades}</code>  (Open: <code>${openCount}</code>)`,
+              `🎯 <b>Results:</b> ✅ <code>${winCount}</code>W · ❌ <code>${lossCount}</code>L · ⚖️ <code>${beCount}</code>BE · 📈 WR: <code>${winRate}%</code>`,
+              amountLine,
+            ]
+              .filter(Boolean)
+              .join('\n')
+          : [
+              `📎 <b>فایل اکسل معاملات — ${escapeHtml(modeLabel)}</b>`,
+              scopeLabel ? `📌 <b>محدوده:</b> ${escapeHtml(scopeLabel)}` : '',
+              `🧾 <b>تعداد معاملات:</b> <code>${totalTrades}</code>  (باز: <code>${openCount}</code>)`,
+              `🎯 <b>نتایج:</b> ✅ <code>${winCount}</code> برد · ❌ <code>${lossCount}</code> باخت · ⚖️ <code>${beCount}</code> سربه‌سر · 📈 وین‌ریت: <code>${winRate}%</code>`,
+              amountLine,
+            ]
+              .filter(Boolean)
+              .join('\n');
+
+      const tgStatus = getTelegramStatus();
+      const effectiveOrigin = (tgStatus.effectiveOrigin ?? '')
+        .trim()
+        .replace(/\/+$/, '');
+      const replyMarkup = effectiveOrigin.startsWith('https://')
+        ? {
+            inline_keyboard: [
+              [
+                {
+                  text:
+                    lang === 'en'
+                      ? '📊 Open Trade Excel'
+                      : '📊 باز کردن اکسل ترید',
+                  web_app: { url: `${effectiveOrigin}/?tab=tradeExcel` },
+                },
+              ],
+            ],
+          }
+        : undefined;
+
+      const result = tgTarget
+        ? await sendTelegramDocument(
+            fileBuffer,
+            safeFilename,
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            captionHtml,
+            tgTarget,
+            replyMarkup,
+            lang,
+          )
+        : {
+            ok: false,
+            detail: apiMsg(
+              req,
+              'برای ارسال فایل اکسل به تلگرام، ابتدا با حساب تلگرام خود وارد شوید و ربات را استارت کنید.',
+              'Sign in with Telegram and start the bot first to receive the Excel file.',
+            ),
+          };
+
+      const log = addLog({
+        id: crypto.randomUUID(),
+        ownerChatId,
+        alarmId: null,
+        symbol: 'EXCEL',
+        baseAsset: mode.toUpperCase(),
+        targetPrice: null,
+        triggeredPrice: null,
+        message:
+          lang === 'en'
+            ? `Trade Excel file (${safeFilename}) · ${totalTrades} trades`
+            : `فایل اکسل معاملات (${safeFilename}) · ${totalTrades} معامله`,
+        telegramText: telegramHtmlToPlainText(captionHtml),
+        eventType: 'triggered',
+        deliveryStatus: result.ok ? 'sent' : 'failed',
+        detail: result.detail,
+        createdAt: new Date().toISOString(),
+      });
+
+      if (!result.ok) {
+        res.status(400).json({ ok: false, error: result.detail, log });
+        return;
+      }
+
+      recordAudit(
+        req,
+        'site_link_sent',
+        `tradeExcelXlsx:${mode}`,
+        `Sent Trade Excel workbook (${safeFilename}) to Telegram`,
       );
       res.json({ ok: true, detail: result.detail, log });
     },
@@ -3931,7 +4183,7 @@ async function startServer() {
     res.json({
       ok: true,
       userScopeKey: ownerChatId,
-      tradeExcel: saved,
+      updatedAt: saved.updatedAt,
     });
   });
 
@@ -3942,7 +4194,7 @@ async function startServer() {
 
       const body = (req.body ?? {}) as Record<string, unknown>;
       const dataUrl = typeof body.dataUrl === 'string' ? body.dataUrl.trim() : '';
-      const match = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=\s]+)$/i.exec(
+      const match = /^data:(image\/[a-zA-Z0-9.+-]+)(?:;[^,]*)?;base64,([A-Za-z0-9+/=\s]+)$/i.exec(
         dataUrl,
       );
       if (!match) {
@@ -3957,22 +4209,45 @@ async function startServer() {
         return;
       }
 
-      const imageBuffer = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
-      if (imageBuffer.length === 0 || imageBuffer.length > 6 * 1024 * 1024) {
+      const rawImageBuffer = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+      if (rawImageBuffer.length === 0 || rawImageBuffer.length > 12 * 1024 * 1024) {
         res.status(400).json({
           ok: false,
           error: apiMsg(
             req,
-            'حجم تصویر نامعتبر یا بیش از ۶ مگابایت است.',
-            'Image payload is empty or exceeds the 6 MB limit.',
+            'حجم تصویر نامعتبر یا بیش از ۱۲ مگابایت است.',
+            'Image payload is empty or exceeds the 12 MB limit.',
           ),
         });
         return;
       }
 
+      let uploadBuffer: Buffer = rawImageBuffer;
+      let uploadMimeType = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
+      let uploadFileName = uploadMimeType === 'image/png' ? 'trade-shot.png' : 'trade-shot.jpg';
+      try {
+        uploadBuffer = await sharp(rawImageBuffer)
+          .rotate()
+          .resize({
+            width: 1920,
+            height: 1920,
+            fit: 'inside',
+            withoutEnlargement: true,
+          })
+          .flatten({ background: '#0b0d12' })
+          .jpeg({ quality: 90, mozjpeg: true })
+          .toBuffer();
+        uploadMimeType = 'image/jpeg';
+        uploadFileName = 'trade-shot.jpg';
+      } catch {
+        // Keep original buffer if sharp cannot transcode it
+      }
+
       const rawMode = typeof body.mode === 'string' ? body.mode.trim() : 'live';
-      const mode: 'live' | 'backtest' | 'forward' =
-        rawMode === 'backtest' || rawMode === 'forward' ? rawMode : 'live';
+      const mode: 'live' | 'backtest' | 'forward' | 'prop' =
+        rawMode === 'backtest' || rawMode === 'forward' || rawMode === 'prop'
+          ? rawMode
+          : 'live';
       const coin =
         typeof body.coin === 'string'
           ? body.coin.trim().toUpperCase().slice(0, 32)
@@ -3988,7 +4263,7 @@ async function startServer() {
 
       const ownerChatId = resolveOwnerChatId(req);
       const tgTarget = resolveTelegramDeliveryTarget(ownerChatId);
-      const lang = getPreferences(ownerChatId).language;
+      const lang = getRequestLanguage(req);
 
       const modeLabel =
         lang === 'en'
@@ -3996,12 +4271,16 @@ async function startServer() {
             ? 'Backtest'
             : mode === 'forward'
               ? 'Forward Test'
-              : 'Trade Excel'
+              : mode === 'prop'
+                ? 'Prop'
+                : 'Trade Excel'
           : mode === 'backtest'
             ? 'بک‌تست'
             : mode === 'forward'
               ? 'فوروارد تست'
-              : 'اکسل ترید';
+              : mode === 'prop'
+                ? 'پراپ'
+                : 'اکسل ترید';
 
       const headerLine = coin
         ? lang === 'en'
@@ -4016,7 +4295,15 @@ async function startServer() {
         .join('\n\n');
 
       const result = tgTarget
-        ? await sendTelegramPhoto(imageBuffer, captionHtml, tgTarget, undefined, lang)
+        ? await sendTelegramPhoto(
+            uploadBuffer,
+            captionHtml,
+            tgTarget,
+            undefined,
+            lang,
+            uploadMimeType,
+            uploadFileName,
+          )
         : {
             ok: false,
             detail: apiMsg(
@@ -5052,7 +5339,7 @@ async function startServer() {
       cfg.closeHour,
       cfg.closeMinute,
       displayOffsetMin,
-      true,
+      !(sessionsState.includeWeekends ?? true),
     );
 
     const tgRes = await dispatchSessionAlertMessage({
@@ -5237,94 +5524,117 @@ async function startServer() {
     const hasLevels = Boolean(
       sc.entryPrice || sc.stopLoss || sc.takeProfit1 || sc.takeProfit2,
     );
-    const hasPlanB = Boolean(
-      sc.planBTitle || sc.invalidationPrice || sc.elseCondition || sc.planBImage,
-    );
-    const hasPlanC = Boolean(
-      sc.planCTitle || sc.planCPrice || sc.planCCondition || sc.planCImage,
-    );
 
-    const html =
-      lang === 'en'
-        ? [
-            `📌 <b>${esc(sc.title)}</b>`,
-            sc.contextNote ? `\n${esc(sc.contextNote)}` : '',
-            `\n🟢 <b>Plan A</b>`,
-            sc.ifCondition ? `${esc(sc.ifCondition)}` : '',
-            hasLevels
-              ? `• Entry: <code>${fmt(sc.entryPrice)}</code> | SL: <code>${fmt(sc.stopLoss)}</code>`
-              : '',
-            sc.takeProfit1 || sc.takeProfit2
-              ? `• TP1: <code>${fmt(sc.takeProfit1)}</code> | TP2: <code>${fmt(sc.takeProfit2)}</code>`
-              : '',
-            checkSummary ? `\n<b>Checklist:</b>\n${checkSummary}` : '',
-            hasPlanB
-              ? `\n🟡 <b>Plan B${sc.planBTitle ? ` — ${esc(sc.planBTitle)}` : ''}</b>`
-              : '',
-            sc.invalidationPrice ? `• Level: <code>${fmt(sc.invalidationPrice)}</code>` : '',
-            sc.elseCondition ? `${esc(sc.elseCondition)}` : '',
-            hasPlanC
-              ? `\n🔵 <b>Plan C${sc.planCTitle ? ` — ${esc(sc.planCTitle)}` : ''}</b>`
-              : '',
-            sc.planCPrice ? `• Level: <code>${fmt(sc.planCPrice)}</code>` : '',
-            sc.planCCondition ? `${esc(sc.planCCondition)}` : '',
-          ]
-            .filter(Boolean)
-            .join('\n')
+    const resolvedBranches =
+      Array.isArray(sc.branches) && sc.branches.length > 0
+        ? sc.branches
         : [
-            `📌 <b>${esc(sc.title)}</b>`,
-            sc.contextNote ? `\n${esc(sc.contextNote)}` : '',
-            `\n🟢 <b>پلن A</b>`,
-            sc.ifCondition ? `${esc(sc.ifCondition)}` : '',
-            hasLevels
-              ? `• ورود: <code>${fmt(sc.entryPrice)}</code> | حد ضرر: <code>${fmt(sc.stopLoss)}</code>`
-              : '',
-            sc.takeProfit1 || sc.takeProfit2
-              ? `• تارگت ۱: <code>${fmt(sc.takeProfit1)}</code> | تارگت ۲: <code>${fmt(sc.takeProfit2)}</code>`
-              : '',
-            checkSummary ? `\n<b>شروط تایید:</b>\n${checkSummary}` : '',
-            hasPlanB
-              ? `\n🟡 <b>پلن B${sc.planBTitle ? ` — ${esc(sc.planBTitle)}` : ''}</b>`
-              : '',
-            sc.invalidationPrice ? `• سطح: <code>${fmt(sc.invalidationPrice)}</code>` : '',
-            sc.elseCondition ? `${esc(sc.elseCondition)}` : '',
-            hasPlanC
-              ? `\n🔵 <b>پلن C${sc.planCTitle ? ` — ${esc(sc.planCTitle)}` : ''}</b>`
-              : '',
-            sc.planCPrice ? `• سطح: <code>${fmt(sc.planCPrice)}</code>` : '',
-            sc.planCCondition ? `${esc(sc.planCCondition)}` : '',
-          ]
-            .filter(Boolean)
-            .join('\n');
+            {
+              id: 'A',
+              key: 'A',
+              title: sc.title,
+              condition: sc.ifCondition,
+              image: sc.planAImage,
+              priceLevel: null,
+            },
+            ...(sc.planBTitle || sc.invalidationPrice || sc.elseCondition || sc.planBImage
+              ? [
+                  {
+                    id: 'B',
+                    key: 'B',
+                    title: sc.planBTitle ?? '',
+                    condition: sc.elseCondition,
+                    image: sc.planBImage,
+                    priceLevel: sc.invalidationPrice,
+                  },
+                ]
+              : []),
+            ...(sc.planCTitle || sc.planCPrice || sc.planCCondition || sc.planCImage
+              ? [
+                  {
+                    id: 'C',
+                    key: 'C',
+                    title: sc.planCTitle ?? '',
+                    condition: sc.planCCondition ?? '',
+                    image: sc.planCImage,
+                    priceLevel: sc.planCPrice ?? null,
+                  },
+                ]
+              : []),
+          ];
 
-    const images: Array<{ dataUrl: string; planKey: 'A' | 'B' | 'C'; caption?: string }> = [];
-    if (sc.planAImage) {
-      images.push({
-        dataUrl: sc.planAImage,
-        planKey: 'A',
-        caption: lang === 'en' ? `🟢 <b>Plan A</b>` : `🟢 <b>پلن A</b>`,
-      });
-    }
-    if (sc.planBImage) {
-      images.push({
-        dataUrl: sc.planBImage,
-        planKey: 'B',
-        caption:
+    const dotCycle = ['🟢', '🟡', '🔵', '🟣', '🔴', '🟠'];
+    const lines: string[] = [
+      `📌 <b>${esc(sc.title)}</b>`,
+      sc.contextNote ? `\n${esc(sc.contextNote)}` : '',
+    ];
+
+    const images: Array<{ dataUrl: string; planKey: string; caption?: string }> = [];
+
+    resolvedBranches.forEach((br, idx) => {
+      const key = (br.key || String.fromCharCode(65 + idx)).toUpperCase();
+      const dot = dotCycle[idx % dotCycle.length];
+      const titleSuffix =
+        idx > 0 && br.title && br.title !== sc.title ? ` — ${esc(br.title)}` : '';
+      const heading =
+        lang === 'en'
+          ? `${dot} <b>Scenario ${esc(key)}${titleSuffix}</b>`
+          : `${dot} <b>سناریو ${esc(key)}${titleSuffix}</b>`;
+
+      const branchImages =
+        Array.isArray(br.images) && br.images.length > 0
+          ? br.images
+          : br.image
+            ? [br.image]
+            : [];
+
+      const hasContent =
+        idx === 0 ||
+        Boolean(br.title || br.condition || branchImages.length > 0 || br.priceLevel || hasLevels);
+      if (!hasContent) return;
+
+      lines.push(`\n${heading}`);
+      if (idx > 0 && br.priceLevel) {
+        lines.push(
           lang === 'en'
-            ? `🟡 <b>Plan B${sc.planBTitle ? ` — ${esc(sc.planBTitle)}` : ''}</b>`
-            : `🟡 <b>پلن B${sc.planBTitle ? ` — ${esc(sc.planBTitle)}` : ''}</b>`,
-      });
-    }
-    if (sc.planCImage) {
-      images.push({
-        dataUrl: sc.planCImage,
-        planKey: 'C',
-        caption:
+            ? `• Level: <code>${fmt(br.priceLevel)}</code>`
+            : `• سطح: <code>${fmt(br.priceLevel)}</code>`,
+        );
+      }
+      if (br.condition) {
+        lines.push(esc(br.condition));
+      }
+      if (idx === 0 && hasLevels) {
+        lines.push(
           lang === 'en'
-            ? `🔵 <b>Plan C${sc.planCTitle ? ` — ${esc(sc.planCTitle)}` : ''}</b>`
-            : `🔵 <b>پلن C${sc.planCTitle ? ` — ${esc(sc.planCTitle)}` : ''}</b>`,
-      });
-    }
+            ? `• Entry: <code>${fmt(sc.entryPrice)}</code> | SL: <code>${fmt(sc.stopLoss)}</code>`
+            : `• ورود: <code>${fmt(sc.entryPrice)}</code> | حد ضرر: <code>${fmt(sc.stopLoss)}</code>`,
+        );
+        if (sc.takeProfit1 || sc.takeProfit2) {
+          lines.push(
+            lang === 'en'
+              ? `• TP1: <code>${fmt(sc.takeProfit1)}</code> | TP2: <code>${fmt(sc.takeProfit2)}</code>`
+              : `• تارگت ۱: <code>${fmt(sc.takeProfit1)}</code> | تارگت ۲: <code>${fmt(sc.takeProfit2)}</code>`,
+          );
+        }
+      }
+      if (idx === 0 && checkSummary) {
+        lines.push(
+          lang === 'en'
+            ? `\n<b>Checklist:</b>\n${checkSummary}`
+            : `\n<b>شروط تایید:</b>\n${checkSummary}`,
+        );
+      }
+      for (const imgDataUrl of branchImages) {
+        images.push({
+          dataUrl: imgDataUrl,
+          planKey: key,
+          caption: heading,
+        });
+      }
+    });
+
+    const html = lines.filter(Boolean).join('\n');
 
     let destinationTarget = '';
     if (targetMode === 'channel') {

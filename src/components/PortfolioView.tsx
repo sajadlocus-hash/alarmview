@@ -2427,17 +2427,29 @@ function PortfolioView({
     const lines: string[] = [];
     if (shareSnapshot.kind === 'coin') {
       lines.push(`📊 ${shareSnapshot.title} · ${statusLabel}`);
-      lines.push(`Portfolio: ${shareSnapshot.portfolioName}`);
       lines.push(
-        `PnL: ${signPct}${shareSnapshot.pnlPct.toFixed(2)}%${
+        `${isFa ? 'سبد' : 'Portfolio'}: ${shareSnapshot.portfolioName}`,
+      );
+      lines.push(
+        `${isFa ? 'سود/زیان' : 'PnL'}: ${signPct}${shareSnapshot.pnlPct.toFixed(2)}%${
           shareHideAmounts
             ? ''
             : ` (${signUsd}${formatUsd(shareSnapshot.pnlUsd)})`
         }`,
       );
-      lines.push(`Entry Price: $${formatPrice(shareSnapshot.entryPrice)}`);
       lines.push(
-        `${shareSnapshot.isStoppedOut ? 'Exit Price (Stopped)' : 'Current Price'}: $${formatPrice(shareSnapshot.currentPrice)}`,
+        `${isFa ? 'قیمت ورود' : 'Entry Price'}: $${formatPrice(shareSnapshot.entryPrice)}`,
+      );
+      lines.push(
+        `${
+          shareSnapshot.isStoppedOut
+            ? isFa
+              ? 'قیمت خروج (استاپ)'
+              : 'Exit Price (Stopped)'
+            : isFa
+              ? 'قیمت فعلی'
+              : 'Current Price'
+        }: $${formatPrice(shareSnapshot.currentPrice)}`,
       );
       if (shareSnapshot.stopLossPrice) {
         const slPctStr =
@@ -2445,11 +2457,19 @@ function PortfolioView({
             ? ` (${shareSnapshot.slFromEntryPct >= 0 ? '+' : ''}${shareSnapshot.slFromEntryPct.toFixed(2)}%)`
             : '';
         lines.push(
-          `Stop Loss: $${formatPrice(shareSnapshot.stopLossPrice)}${slPctStr}${shareSnapshot.isStoppedOut ? ' [TRIGGERED]' : ''}`,
+          `${isFa ? 'حد ضرر' : 'Stop Loss'}: $${formatPrice(shareSnapshot.stopLossPrice)}${slPctStr}${
+            shareSnapshot.isStoppedOut
+              ? isFa
+                ? ' [فعال شد]'
+                : ' [TRIGGERED]'
+              : ''
+          }`,
         );
       }
       if (shareSnapshot.targetPrice) {
-        lines.push(`Target Price: $${formatPrice(shareSnapshot.targetPrice)}`);
+        lines.push(
+          `${isFa ? 'تارگت' : 'Target Price'}: $${formatPrice(shareSnapshot.targetPrice)}`,
+        );
       }
       const diffSign = shareSnapshot.priceDiffPct >= 0 ? '+' : '';
       const dirText = shareSnapshot.isBelowEntry
@@ -2460,13 +2480,13 @@ function PortfolioView({
           ? 'بالاتر از نقطه ورود'
           : 'above entry';
       lines.push(
-        `From Entry: ${diffSign}${shareSnapshot.priceDiffPct.toFixed(2)}% (${diffSign}$${formatPrice(
+        `${isFa ? 'فاصله از ورود' : 'From Entry'}: ${diffSign}${shareSnapshot.priceDiffPct.toFixed(2)}% (${diffSign}$${formatPrice(
           Math.abs(shareSnapshot.priceDiffUsd),
         )}) · ${dirText}`,
       );
       if (!shareHideAmounts) {
         lines.push(
-          `Position: ${formatUsd(shareSnapshot.costBasis)} → ${formatUsd(
+          `${isFa ? 'ارزش پوزیشن' : 'Position'}: ${formatUsd(shareSnapshot.costBasis)} → ${formatUsd(
             shareSnapshot.currentValue,
           )} (${formatQty(shareSnapshot.quantity)} ${shareSnapshot.baseAsset})`,
         );
@@ -2474,7 +2494,7 @@ function PortfolioView({
     } else {
       lines.push(`💼 ${shareSnapshot.title} · ${statusLabel}`);
       lines.push(
-        `Total PnL: ${signPct}${shareSnapshot.pnlPct.toFixed(2)}%${
+        `${isFa ? 'سود/زیان کل' : 'Total PnL'}: ${signPct}${shareSnapshot.pnlPct.toFixed(2)}%${
           shareHideAmounts
             ? ''
             : ` (${signUsd}${formatUsd(shareSnapshot.pnlUsd)})`
@@ -2482,7 +2502,7 @@ function PortfolioView({
       );
       if (!shareHideAmounts) {
         lines.push(
-          `Capital: ${formatUsd(shareSnapshot.costBasis)} → ${formatUsd(
+          `${isFa ? 'سرمایه' : 'Capital'}: ${formatUsd(shareSnapshot.costBasis)} → ${formatUsd(
             shareSnapshot.currentValue,
           )}`,
         );
@@ -2540,7 +2560,9 @@ function PortfolioView({
       ctx.fillStyle = '#8E8E93';
       ctx.font = '600 15px Inter, system-ui, sans-serif';
       ctx.fillText(
-        `${shareSnapshot.portfolioName.toUpperCase()} · PNL CARD`,
+        isFa
+          ? `${shareSnapshot.portfolioName} · کارت سود و زیان`
+          : `${shareSnapshot.portfolioName.toUpperCase()} · PNL CARD`,
         48,
         64,
       );
@@ -2551,10 +2573,16 @@ function PortfolioView({
 
       // Status Pill on top right
       const badgeLabel = shareSnapshot.isStoppedOut
-        ? 'STOPPED OUT'
+        ? isFa
+          ? 'استاپ خورده'
+          : 'STOPPED OUT'
         : shareSnapshot.isProfit
-          ? 'IN PROFIT'
-          : 'IN LOSS';
+          ? isFa
+            ? 'در سود'
+            : 'IN PROFIT'
+          : isFa
+            ? 'در ضرر'
+            : 'IN LOSS';
       ctx.font = '700 14px Inter, system-ui, sans-serif';
       const badgeWidth = ctx.measureText(badgeLabel).width + 32;
       ctx.fillStyle = accentSoft;
@@ -2605,14 +2633,20 @@ function PortfolioView({
       ctx.font = '500 14px Inter, system-ui, sans-serif';
 
       if (shareSnapshot.kind === 'coin') {
-        ctx.fillText('ENTRY PRICE', col1X, labelY);
+        ctx.fillText(isFa ? 'قیمت ورود' : 'ENTRY PRICE', col1X, labelY);
         ctx.fillText(
-          shareSnapshot.isStoppedOut ? 'EXIT PRICE (SL)' : 'CURRENT PRICE',
+          shareSnapshot.isStoppedOut
+            ? isFa
+              ? 'قیمت خروج (استاپ)'
+              : 'EXIT PRICE (SL)'
+            : isFa
+              ? 'قیمت فعلی'
+              : 'CURRENT PRICE',
           col2X,
           labelY,
         );
-        ctx.fillText('FROM ENTRY', col3X, labelY);
-        ctx.fillText('STOP LOSS', col4X, labelY);
+        ctx.fillText(isFa ? 'فاصله از ورود' : 'FROM ENTRY', col3X, labelY);
+        ctx.fillText(isFa ? 'حد ضرر' : 'STOP LOSS', col4X, labelY);
 
         ctx.fillStyle = '#F4F4F5';
         ctx.font = '700 24px Inter, system-ui, sans-serif';
@@ -2640,10 +2674,16 @@ function PortfolioView({
         ctx.font = '500 13px Inter, system-ui, sans-serif';
         ctx.fillText(
           shareSnapshot.isBelowEntry
-            ? `$${formatPrice(Math.abs(shareSnapshot.priceDiffUsd))} below entry`
+            ? isFa
+              ? `$${formatPrice(Math.abs(shareSnapshot.priceDiffUsd))} پایین‌تر از ورود`
+              : `$${formatPrice(Math.abs(shareSnapshot.priceDiffUsd))} below entry`
             : shareSnapshot.isAboveEntry
-              ? `$${formatPrice(Math.abs(shareSnapshot.priceDiffUsd))} above entry`
-              : 'At breakeven',
+              ? isFa
+                ? `$${formatPrice(Math.abs(shareSnapshot.priceDiffUsd))} بالاتر از ورود`
+                : `$${formatPrice(Math.abs(shareSnapshot.priceDiffUsd))} above entry`
+              : isFa
+                ? 'نقطه سربه‌سر'
+                : 'At breakeven',
           col3X,
           408,
         );
@@ -2657,7 +2697,9 @@ function PortfolioView({
         ctx.fillText(
           shareSnapshot.stopLossPrice
             ? `$${formatPrice(shareSnapshot.stopLossPrice)}`
-            : 'Not set',
+            : isFa
+              ? 'تنظیم نشده'
+              : 'Not set',
           col4X,
           valueY,
         );
@@ -2666,8 +2708,12 @@ function PortfolioView({
           ctx.font = '500 13px Inter, system-ui, sans-serif';
           ctx.fillText(
             shareSnapshot.isStoppedOut
-              ? 'Triggered · Stopped'
-              : `${shareSnapshot.slFromEntryPct >= 0 ? '+' : ''}${shareSnapshot.slFromEntryPct.toFixed(2)}% from entry`,
+              ? isFa
+                ? 'فعال شد · متوقف'
+                : 'Triggered · Stopped'
+              : isFa
+                ? `${shareSnapshot.slFromEntryPct >= 0 ? '+' : ''}${shareSnapshot.slFromEntryPct.toFixed(2)}% از ورود`
+                : `${shareSnapshot.slFromEntryPct >= 0 ? '+' : ''}${shareSnapshot.slFromEntryPct.toFixed(2)}% from entry`,
             col4X,
             408,
           );
@@ -2677,17 +2723,21 @@ function PortfolioView({
           ctx.fillStyle = '#71717A';
           ctx.font = '500 14px Inter, system-ui, sans-serif';
           ctx.fillText(
-            `Invested: ${formatUsd(shareSnapshot.costBasis)}  →  Current: ${formatUsd(
-              shareSnapshot.currentValue,
-            )}  ·  Qty: ${formatQty(shareSnapshot.quantity)} ${shareSnapshot.baseAsset}`,
+            isFa
+              ? `سرمایه: ${formatUsd(shareSnapshot.costBasis)}  ←  ارزش فعلی: ${formatUsd(
+                  shareSnapshot.currentValue,
+                )}  ·  مقدار: ${formatQty(shareSnapshot.quantity)} ${shareSnapshot.baseAsset}`
+              : `Invested: ${formatUsd(shareSnapshot.costBasis)}  →  Current: ${formatUsd(
+                  shareSnapshot.currentValue,
+                )}  ·  Qty: ${formatQty(shareSnapshot.quantity)} ${shareSnapshot.baseAsset}`,
             48,
             496,
           );
         }
       } else {
-        ctx.fillText('COST BASIS', col1X, labelY);
-        ctx.fillText('CURRENT VALUE', col2X, labelY);
-        ctx.fillText('NET CHANGE', col3X, labelY);
+        ctx.fillText(isFa ? 'سرمایه پایه' : 'COST BASIS', col1X, labelY);
+        ctx.fillText(isFa ? 'ارزش فعلی' : 'CURRENT VALUE', col2X, labelY);
+        ctx.fillText(isFa ? 'سود / زیان' : 'NET CHANGE', col3X, labelY);
 
         ctx.fillStyle = '#F4F4F5';
         ctx.font = '700 26px Inter, system-ui, sans-serif';

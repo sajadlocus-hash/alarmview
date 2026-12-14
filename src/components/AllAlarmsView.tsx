@@ -34,6 +34,7 @@ import {
   formatTimeframeDisplay,
   getCandleRemainingSeconds,
 } from '../lib/format';
+import { buildScopedStorageKey } from '../lib/scopedStorage';
 import { getTranslations } from '../lib/i18n';
 import AlarmDirectionCapsule, {
   type AlarmDirectionFilter,
@@ -95,6 +96,7 @@ interface AllAlarmsViewProps {
   alarms: PriceAlarm[];
   tickers: MarketTicker[];
   lang: AppLanguage;
+  userScopeKey?: string;
   onSelectSymbolAndChart: (symbol: string, tf?: ChartInterval) => void;
   onMoveAlarm: (alarm: PriceAlarm, newPrice: number) => Promise<void>;
   onDeleteAlarm: (id: string) => void;
@@ -138,6 +140,7 @@ function AllAlarmsView({
   alarms,
   tickers,
   lang,
+  userScopeKey,
   onSelectSymbolAndChart,
   onDeleteAlarm,
   onClearTriggered,
@@ -146,13 +149,17 @@ function AllAlarmsView({
 }: AllAlarmsViewProps) {
   const t = getTranslations(lang);
   const isFa = lang === 'fa';
+  const viewModeStorageKey = buildScopedStorageKey(
+    'alarmview_alarms_view_mode',
+    userScopeKey,
+  );
 
   const [statusFilter, setStatusFilter] = useState<'all' | AlarmStatus>('all');
   const [dirFilter, setDirFilter] = useState<AlarmDirectionFilter>('all');
   const [showCandleCloseOnly, setShowCandleCloseOnly] = useState(false);
   const [viewMode, setViewMode] = useState<'list' | 'card'>(() => {
     try {
-      const saved = window.localStorage.getItem('alarmview_alarms_view_mode');
+      const saved = window.localStorage.getItem(viewModeStorageKey);
       return saved === 'card' ? 'card' : 'list';
     } catch {
       return 'list';
@@ -183,7 +190,7 @@ function AllAlarmsView({
   const handleSetViewMode = (mode: 'list' | 'card') => {
     setViewMode(mode);
     try {
-      window.localStorage.setItem('alarmview_alarms_view_mode', mode);
+      window.localStorage.setItem(viewModeStorageKey, mode);
     } catch {
       // Ignore storage failures
     }

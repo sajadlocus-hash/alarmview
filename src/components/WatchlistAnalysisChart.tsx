@@ -81,6 +81,7 @@ import {
   getPricePrecision,
 } from '../lib/format';
 import { getTranslations } from '../lib/i18n';
+import { buildScopedStorageKey } from '../lib/scopedStorage';
 import { RsiBandPrimitive } from '../lib/rsiBandPrimitive';
 import AlarmDirectionCapsule, {
   type AlarmDirectionFilter,
@@ -163,9 +164,11 @@ function createDefaultMaConfig(
   };
 }
 
-function loadInitialMaConfigs(): MaIndicatorConfig[] {
+function loadInitialMaConfigs(userScopeKey?: string): MaIndicatorConfig[] {
   try {
-    const raw = window.localStorage.getItem(MA_CONFIGS_KEY);
+    const raw = window.localStorage.getItem(
+      buildScopedStorageKey(MA_CONFIGS_KEY, userScopeKey),
+    );
     if (raw) {
       const parsed = JSON.parse(raw) as MaIndicatorConfig[];
       if (Array.isArray(parsed) && parsed.length > 0) {
@@ -192,7 +195,9 @@ function loadInitialMaConfigs(): MaIndicatorConfig[] {
       }
     }
     const legacySma7 =
-      window.localStorage.getItem('alarmview_watchlist_chart_sma7') === '1';
+      window.localStorage.getItem(
+        buildScopedStorageKey('alarmview_watchlist_chart_sma7', userScopeKey),
+      ) === '1';
     return [
       {
         id: 'ma-default-1',
@@ -223,9 +228,11 @@ function loadInitialMaConfigs(): MaIndicatorConfig[] {
   }
 }
 
-function loadInitialRsiConfig(): RsiIndicatorConfig {
+function loadInitialRsiConfig(userScopeKey?: string): RsiIndicatorConfig {
   try {
-    const rawV2 = window.localStorage.getItem(RSI_CONFIG_KEY);
+    const rawV2 = window.localStorage.getItem(
+      buildScopedStorageKey(RSI_CONFIG_KEY, userScopeKey),
+    );
     if (rawV2) {
       const parsed = JSON.parse(rawV2) as Partial<RsiIndicatorConfig>;
       return {
@@ -267,7 +274,9 @@ function loadInitialRsiConfig(): RsiIndicatorConfig {
             : 2,
       };
     }
-    const rawV1 = window.localStorage.getItem(LEGACY_RSI_CONFIG_V1_KEY);
+    const rawV1 = window.localStorage.getItem(
+      buildScopedStorageKey(LEGACY_RSI_CONFIG_V1_KEY, userScopeKey),
+    );
     if (rawV1) {
       const parsed = JSON.parse(rawV1) as Partial<RsiIndicatorConfig>;
       return {
@@ -300,7 +309,9 @@ function loadInitialRsiConfig(): RsiIndicatorConfig {
       };
     }
     const legacyRsi =
-      window.localStorage.getItem('alarmview_watchlist_chart_rsi') === '1';
+      window.localStorage.getItem(
+        buildScopedStorageKey('alarmview_watchlist_chart_rsi', userScopeKey),
+      ) === '1';
     return { ...DEFAULT_RSI_CONFIG, enabled: legacyRsi };
   } catch {
     return DEFAULT_RSI_CONFIG;
@@ -406,6 +417,17 @@ function WatchlistAnalysisChart({
   onAddSymbol,
 }: WatchlistAnalysisChartProps) {
   const drawingsStorageKey = `alarmview_watchlist_drawings_v1_${userScopeKey || 'ws_guest'}`;
+  const maStorageKey = buildScopedStorageKey(MA_CONFIGS_KEY, userScopeKey);
+  const rsiStorageKey = buildScopedStorageKey(RSI_CONFIG_KEY, userScopeKey);
+  const showVolumeStorageKey = buildScopedStorageKey(SHOW_VOLUME_KEY, userScopeKey);
+  const showAlarmLinesStorageKey = buildScopedStorageKey(SHOW_ALARM_LINES_KEY, userScopeKey);
+  const logScaleStorageKey = buildScopedStorageKey(
+    'alarmview_watchlist_chart_log_scale',
+    userScopeKey,
+  );
+  const authHeadersRef = useRef(authHeaders);
+  authHeadersRef.current = authHeaders;
+
   const t = getTranslations(lang);
   const wa = t.watchlistAnalysis;
   const themeRef = useRef<AppTheme>(theme);
@@ -414,7 +436,7 @@ function WatchlistAnalysisChart({
   const [chartType, setChartType] = useState<'candles' | 'area'>('candles');
   const [showVolume, setShowVolume] = useState<boolean>(() => {
     try {
-      const stored = window.localStorage.getItem(SHOW_VOLUME_KEY);
+      const stored = window.localStorage.getItem(showVolumeStorageKey);
       return stored === null ? true : stored === '1';
     } catch {
       return true;
@@ -422,9 +444,7 @@ function WatchlistAnalysisChart({
   });
   const [isLogScale, setIsLogScale] = useState<boolean>(() => {
     try {
-      const stored = window.localStorage.getItem(
-        'alarmview_watchlist_chart_log_scale',
-      );
+      const stored = window.localStorage.getItem(logScaleStorageKey);
       return stored === null ? true : stored === '1';
     } catch {
       return true;
@@ -433,7 +453,7 @@ function WatchlistAnalysisChart({
   const [isAutoScale, setIsAutoScale] = useState<boolean>(true);
   const [showAlarmLines, setShowAlarmLines] = useState<boolean>(() => {
     try {
-      const stored = window.localStorage.getItem(SHOW_ALARM_LINES_KEY);
+      const stored = window.localStorage.getItem(showAlarmLinesStorageKey);
       return stored === null ? true : stored === '1';
     } catch {
       return true;
@@ -441,46 +461,47 @@ function WatchlistAnalysisChart({
   });
 
   // TradingView-standard configurable MA & RSI indicator states
-  const [maConfigs, setMaConfigs] = useState<MaIndicatorConfig[]>(
-    loadInitialMaConfigs,
+  const [maConfigs, setMaConfigs] = useState<MaIndicatorConfig[]>(() =>
+    loadInitialMaConfigs(userScopeKey),
   );
-  const [rsiConfig, setRsiConfig] =
-    useState<RsiIndicatorConfig>(loadInitialRsiConfig);
+  const [rsiConfig, setRsiConfig] = useState<RsiIndicatorConfig>(() =>
+    loadInitialRsiConfig(userScopeKey),
+  );
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(MA_CONFIGS_KEY, JSON.stringify(maConfigs));
+      window.localStorage.setItem(maStorageKey, JSON.stringify(maConfigs));
     } catch {
       // Ignore quota errors
     }
-  }, [maConfigs]);
+  }, [maConfigs, maStorageKey]);
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(RSI_CONFIG_KEY, JSON.stringify(rsiConfig));
+      window.localStorage.setItem(rsiStorageKey, JSON.stringify(rsiConfig));
     } catch {
       // Ignore quota errors
     }
-  }, [rsiConfig]);
+  }, [rsiConfig, rsiStorageKey]);
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(SHOW_VOLUME_KEY, showVolume ? '1' : '0');
+      window.localStorage.setItem(showVolumeStorageKey, showVolume ? '1' : '0');
     } catch {
       // Ignore
     }
-  }, [showVolume]);
+  }, [showVolume, showVolumeStorageKey]);
 
   useEffect(() => {
     try {
       window.localStorage.setItem(
-        SHOW_ALARM_LINES_KEY,
+        showAlarmLinesStorageKey,
         showAlarmLines ? '1' : '0',
       );
     } catch {
       // Ignore
     }
-  }, [showAlarmLines]);
+  }, [showAlarmLines, showAlarmLinesStorageKey]);
 
   const isLogScaleRef = useRef(isLogScale);
   isLogScaleRef.current = isLogScale;
@@ -1024,7 +1045,7 @@ function WatchlistAnalysisChart({
     void (async () => {
       try {
         const res = await fetch('/api/watchlist/drawings', {
-          headers: authHeaders(),
+          headers: authHeadersRef.current(),
         });
         if (!res.ok) return;
         const data = (await res.json()) as {
@@ -1055,14 +1076,14 @@ function WatchlistAnalysisChart({
           }
           return changed ? merged : prev;
         });
-      } catch {
-        // Offline / local fallback already loaded
-      }
+        } catch {
+          // Offline / local fallback already loaded
+        }
     })();
     return () => {
       cancelled = true;
     };
-  }, [authHeaders, drawingsStorageKey]);
+  }, [drawingsStorageKey]);
 
   const pushDrawingSync = useCallback(
     (sym: string, list: WatchlistChartDrawing[]) => {
@@ -1076,7 +1097,7 @@ function WatchlistAnalysisChart({
         saveDrawingsTimersRef.current.delete(sym);
         void fetch(`/api/watchlist/drawings/${encodeURIComponent(sym)}`, {
           method: 'PUT',
-          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          headers: authHeadersRef.current({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({ drawings: list }),
         }).catch(() => {
           // Persisted in localStorage regardless
@@ -1084,7 +1105,7 @@ function WatchlistAnalysisChart({
       }, 350);
       saveDrawingsTimersRef.current.set(sym, timerId);
     },
-    [authHeaders],
+    [],
   );
 
   const handleChangeDrawings = useCallback(
@@ -2150,10 +2171,7 @@ function WatchlistAnalysisChart({
     isLogScaleRef.current = next;
     setIsLogScale(next);
     try {
-      window.localStorage.setItem(
-        'alarmview_watchlist_chart_log_scale',
-        next ? '1' : '0',
-      );
+      window.localStorage.setItem(logScaleStorageKey, next ? '1' : '0');
     } catch {
       // Ignore storage errors
     }
@@ -2588,6 +2606,7 @@ function WatchlistAnalysisChart({
         pane0Height={pane0Height}
         lang={lang}
         theme={theme}
+        userScopeKey={userScopeKey}
         activeTool={activeDrawingTool}
         onChangeTool={setActiveDrawingTool}
         drawings={currentDrawings}

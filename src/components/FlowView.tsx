@@ -1,13 +1,9 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Activity,
   ArrowDown,
   ArrowUp,
   RefreshCw,
-  Globe,
-  Smartphone,
-  Maximize2,
-  Minimize2,
   Layers,
   Cpu,
   Coins,
@@ -299,6 +295,20 @@ const ALL_SECTOR_NAMES = [
   'Other',
 ];
 
+const SECTOR_LABELS_FA: Record<string, string> = {
+  'Bitcoin & PoW': 'بیت‌کوین و PoW',
+  'Layer 1': 'لایه ۱',
+  'Layer 2': 'لایه ۲',
+  DeFi: 'دیفای (DeFi)',
+  AI: 'هوش مصنوعی (AI)',
+  Meme: 'میم‌کوین',
+  Gaming: 'گیمینگ',
+  Infrastructure: 'زیرساخت',
+  Exchange: 'صرافی‌ها',
+  'RWA & Gold': 'دارایی واقعی و طلا',
+  Other: 'سایر',
+};
+
 const EXCLUDED_SYMBOLS = new Set([
   'USDT', 'USDC', 'FDUSD', 'TUSD', 'USDP', 'DAI', 'BUSD', 'EUR', 'AEUR', 'EURI',
   'USDE', 'PYUSD', 'USTC', 'USDD', 'WBTC', 'STETH', 'WETH', 'CBETH', 'BETH',
@@ -430,16 +440,7 @@ const COINGECKO_LOGOS: Record<string, string> = {
 // کش درون‌حافظه‌ای برای جلوگیری از تلاش مجدد روی URLهای خطادار لوگو
 const FAILED_LOGO_URLS = new Set<string>();
 
-const AVATAR_PALETTE = [
-  'from-indigo-500 to-purple-600',
-  'from-emerald-500 to-teal-600',
-  'from-amber-500 to-orange-600',
-  'from-sky-500 to-blue-600',
-  'from-rose-500 to-pink-600',
-  'from-violet-500 to-fuchsia-600',
-];
-
-// ==================== کامپوننت آواتار فوق‌سریع با کش خطا ====================
+// ==================== کامپوننت آواتار فوق‌سریع با کش خطا و پیش‌نمایش بدون دایره خالی ====================
 const CoinAvatar = React.memo(function CoinAvatar({ symbol }: { symbol: string }) {
   const sym = (symbol || '').toUpperCase().replace(/^1000/, '');
   const lower = sym.toLowerCase();
@@ -453,37 +454,46 @@ const CoinAvatar = React.memo(function CoinAvatar({ symbol }: { symbol: string }
   }, [sym, lower]);
 
   const [srcIdx, setSrcIdx] = useState(0);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     setSrcIdx(0);
+    setLoaded(false);
   }, [sym]);
 
-  const colorGrad = AVATAR_PALETTE[(sym.charCodeAt(0) || 0) % AVATAR_PALETTE.length];
   const currentUrl = sources[srcIdx];
-
-  if (!currentUrl) {
-    return (
-      <div
-        className={`w-11 h-11 text-[11px] rounded-full bg-gradient-to-br ${colorGrad} flex items-center justify-center font-black text-white tracking-tight shrink-0 shadow-inner`}
-      >
-        {sym.slice(0, 4)}
-      </div>
-    );
-  }
+  const label = sym.slice(0, 4) || '?';
 
   return (
-    <img
-      src={currentUrl}
-      alt={sym}
-      loading="lazy"
-      decoding="async"
-      referrerPolicy="no-referrer"
-      onError={() => {
-        FAILED_LOGO_URLS.add(currentUrl);
-        setSrcIdx((prev) => prev + 1);
-      }}
-      className="w-11 h-11 rounded-full object-cover bg-slate-900 shrink-0"
-    />
+    <div className="relative w-11 h-11 rounded-full bg-zinc-200 dark:bg-[#1C1C21] border border-zinc-300/80 dark:border-white/[0.08] flex items-center justify-center overflow-hidden shrink-0">
+      <span className="text-[10px] font-bold tracking-tight text-zinc-700 dark:text-zinc-200 select-none">
+        {label}
+      </span>
+      {currentUrl && (
+        <img
+          src={currentUrl}
+          alt={sym}
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onLoad={(e) => {
+            if (e.currentTarget.naturalWidth > 0) {
+              setLoaded(true);
+            } else {
+              FAILED_LOGO_URLS.add(currentUrl);
+              setSrcIdx((prev) => prev + 1);
+            }
+          }}
+          onError={() => {
+            FAILED_LOGO_URLS.add(currentUrl);
+            setLoaded(false);
+            setSrcIdx((prev) => prev + 1);
+          }}
+          className={`absolute inset-0 w-full h-full object-cover bg-zinc-100 dark:bg-[#18181C] transition-opacity duration-200 ${
+            loaded ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+      )}
+    </div>
   );
 });
 
@@ -498,8 +508,8 @@ const FlowCurveArrow = React.memo(function FlowCurveArrow({
   weight?: number;
 }) {
   const clamped = Math.max(0.22, Math.min(1, weight || 0.35));
-  const strokeWidth = 3.5 + clamped * 10.5;
-  const headWidth = Math.max(7.5, strokeWidth * 0.85);
+  const strokeWidth = 3 + clamped * 9.5;
+  const headWidth = Math.max(7, strokeWidth * 0.82);
   const headPoints = `${32 - headWidth},84 ${32 + headWidth},84 32,96`;
   const isOut = direction === 'outflow';
 
@@ -520,13 +530,13 @@ const FlowCurveArrow = React.memo(function FlowCurveArrow({
       <path
         d={FLOW_PATH_D}
         fill="none"
-        stroke="rgba(255,255,255,0.45)"
-        strokeWidth={Math.max(1.8, strokeWidth * 0.26)}
+        stroke="rgba(255,255,255,0.34)"
+        strokeWidth={Math.max(1.6, strokeWidth * 0.24)}
         strokeDasharray="4 10"
         strokeLinecap="round"
         className="flow-dash-anim"
       />
-      <polygon points={headPoints} fill={isOut ? '#6366f1' : '#22c55e'} />
+      <polygon points={headPoints} fill={isOut ? '#71717a' : '#10b981'} />
     </svg>
   );
 });
@@ -574,15 +584,8 @@ const computeBaseFlow = (
 const MARKET_DATA_CACHE = new Map<MarketType, BaseCoin24h[]>();
 
 // ==================== کامپوننت اصلی داشبورد Flow ====================
-export default function FlowView({ lang: appLang = 'fa', authHeaders }: FlowViewProps) {
-  const [lang, setLang] = useState<AppLanguage>(appLang);
-  useEffect(() => {
-    setLang(appLang);
-  }, [appLang]);
+export default function FlowView({ lang = 'fa', authHeaders }: FlowViewProps) {
   const isRtl = lang === 'fa';
-
-  const [mobileView, setMobileView] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
 
   // تب‌های اصلی: flow | advanced
   const [activeTab, setActiveTab] = useState<FlowTab>('flow');
@@ -606,6 +609,8 @@ export default function FlowView({ lang: appLang = 'fa', authHeaders }: FlowView
   const [loading, setLoading] = useState<boolean>(() => !MARKET_DATA_CACHE.has('futures'));
   const [refreshTick, setRefreshTick] = useState(0);
   const mountedRef = useRef(true);
+  const authHeadersRef = useRef(authHeaders);
+  authHeadersRef.current = authHeaders;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -614,24 +619,7 @@ export default function FlowView({ lang: appLang = 'fa', authHeaders }: FlowView
     };
   }, []);
 
-  // همگام‌سازی وضعیت دکمه تمام‌صفحه با کلید ESC مرورگر
-  useEffect(() => {
-    const onFullscreenChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
-    };
-    document.addEventListener('fullscreenchange', onFullscreenChange);
-    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
-  }, []);
-
   const tfScale = TIMEFRAME_SCALES[timeframe] || 1;
-
-  const toggleFullscreen = useCallback(() => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
-    } else {
-      document.exitFullscreen?.().catch(() => {});
-    }
-  }, []);
 
   // دریافت داده‌های زنده با کنترل دقیق AbortController
   useEffect(() => {
@@ -667,7 +655,7 @@ export default function FlowView({ lang: appLang = 'fa', authHeaders }: FlowView
 
       // ۱) تلاش سریع از API سرور داخلی (Bybit + Binance + OKX تجمیع‌شده)
       try {
-        const headers = authHeaders ? authHeaders() : undefined;
+        const headers = authHeadersRef.current ? authHeadersRef.current() : undefined;
         const cfRes = await fetchWithIsolatedTimeout(
           `/api/flow?tf=1d&markets=${marketType}&exchanges=binance,bybit,okx`,
           5000,
@@ -918,7 +906,7 @@ export default function FlowView({ lang: appLang = 'fa', authHeaders }: FlowView
       masterController.abort();
       window.clearInterval(interval);
     };
-  }, [authHeaders, marketType, refreshTick]);
+  }, [marketType, refreshTick]);
 
   // اعمال فوری مقیاس تایم‌فریم روی داده‌های کش‌شده
   const coins = useMemo<ScaledCoinFlow[]>(() => {
@@ -1061,20 +1049,20 @@ export default function FlowView({ lang: appLang = 'fa', authHeaders }: FlowView
   return (
     <div
       dir={isRtl ? 'rtl' : 'ltr'}
-      className="flex-1 bg-[#080a0f] text-slate-100 font-sans pb-8 selection:bg-indigo-500 selection:text-white"
+      className="flex-1 bg-zinc-50 dark:bg-[#09090B] text-zinc-900 dark:text-zinc-100 font-sans pb-8 selection:bg-zinc-600 selection:text-white"
     >
-      {/* گرادینت‌های اشتراکی SVG و انیمیشن حرکت نقاط */}
+      {/* گرادینت‌های اشتراکی SVG با پالت خاکستری-گرافیتی و رنگ‌های معنایی جریان */}
       <svg width="0" height="0" className="absolute pointer-events-none">
         <defs>
           <linearGradient id="shared-flow-grad-outflow" x1="32" y1="0" x2="32" y2="96" gradientUnits="userSpaceOnUse">
             <stop offset="0%" stopColor="#f43f5e" />
-            <stop offset="50%" stopColor="#a855f7" />
-            <stop offset="100%" stopColor="#6366f1" />
+            <stop offset="48%" stopColor="#8b5a68" />
+            <stop offset="100%" stopColor="#52525b" />
           </linearGradient>
           <linearGradient id="shared-flow-grad-inflow" x1="32" y1="0" x2="32" y2="96" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#6366f1" />
-            <stop offset="50%" stopColor="#14b8a6" />
-            <stop offset="100%" stopColor="#22c55e" />
+            <stop offset="0%" stopColor="#52525b" />
+            <stop offset="52%" stopColor="#3f7d6e" />
+            <stop offset="100%" stopColor="#10b981" />
           </linearGradient>
         </defs>
       </svg>
@@ -1086,164 +1074,122 @@ export default function FlowView({ lang: appLang = 'fa', authHeaders }: FlowView
           }
         }
         .flow-dash-anim {
-          animation: flowDash 1.1s linear infinite;
+          animation: flowDash 1.15s linear infinite;
         }
       `}</style>
 
       {/* کانتینر اصلی */}
-      <div
-        className={`mx-auto transition-all duration-300 px-3 pt-3 space-y-3 ${
-          mobileView
-            ? 'max-w-[430px] border-x border-slate-800/80 min-h-[calc(100dvh-130px)] bg-[#0a0d14] shadow-2xl'
-            : 'max-w-[1440px]'
-        }`}
-      >
-        {/* ==================== نوار ابزار بالایی ==================== */}
-        <div className="w-full bg-[#10141f] border border-slate-800/90 rounded-full px-2 py-1.5 flex items-center justify-between gap-1.5">
-          {/* دکمه تغییر زبان + دکمه بروزرسانی */}
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => setLang((prev) => (prev === 'fa' ? 'en' : 'fa'))}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-bold text-slate-200 hover:bg-slate-800 transition shrink-0 cursor-pointer"
-            >
-              <Globe className="w-3.5 h-3.5 text-slate-400" />
-              <span>{lang === 'fa' ? 'EN' : 'FA'}</span>
-            </button>
+      <div className="mx-auto transition-all duration-300 px-3 pt-3 space-y-3 max-w-[1440px]">
+        {/* ==================== نوار کنترل یکپارچه و مینیمال ==================== */}
+        <div className="w-full bg-white dark:bg-[#111114] border border-zinc-200/90 dark:border-white/[0.08] rounded-2xl p-2 flex flex-wrap items-center justify-between gap-2">
+          {/* بخش راست/چپ: سوئیچ فیوچرز/اسپات + Flow/ادونس */}
+          <div className="flex flex-1 min-w-0 flex-wrap items-center gap-2">
+            {/* انتخاب بازار */}
+            <div className="flex-1 min-w-[148px] sm:flex-none sm:w-48 flex items-center bg-zinc-100 dark:bg-[#18181C] border border-zinc-200/80 dark:border-white/[0.07] rounded-xl p-1">
+              <button
+                type="button"
+                onClick={() => setMarketType('futures')}
+                className={`flex-1 min-w-0 px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition text-center whitespace-nowrap cursor-pointer ${
+                  marketType === 'futures'
+                    ? 'bg-zinc-900 text-white dark:bg-[#2B2B32] dark:text-zinc-50 border border-transparent dark:border-white/[0.12] shadow-sm'
+                    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                }`}
+              >
+                {isRtl ? 'فیوچرز' : 'Futures'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMarketType('spot')}
+                className={`flex-1 min-w-0 px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition text-center whitespace-nowrap cursor-pointer ${
+                  marketType === 'spot'
+                    ? 'bg-zinc-900 text-white dark:bg-[#2B2B32] dark:text-zinc-50 border border-transparent dark:border-white/[0.12] shadow-sm'
+                    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                }`}
+              >
+                {isRtl ? 'اسپات' : 'Spot'}
+              </button>
+            </div>
 
+            {/* انتخاب حالت نمایش: Flow یا ادونس */}
+            <div className="flex-1 min-w-[168px] sm:flex-none sm:w-56 flex items-center bg-zinc-100 dark:bg-[#18181C] border border-zinc-200/80 dark:border-white/[0.07] rounded-xl p-1">
+              <button
+                type="button"
+                onClick={() => setActiveTab('flow')}
+                className={`flex-1 min-w-0 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition whitespace-nowrap cursor-pointer ${
+                  activeTab === 'flow'
+                    ? 'bg-zinc-900 text-white dark:bg-[#2B2B32] dark:text-zinc-50 border border-transparent dark:border-white/[0.12] shadow-sm'
+                    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                }`}
+              >
+                <Activity
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    activeTab === 'flow' ? 'text-white dark:text-zinc-100' : 'text-zinc-400 dark:text-zinc-500'
+                  }`}
+                />
+                <span>Flow</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('advanced')}
+                className={`flex-1 min-w-0 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition whitespace-nowrap cursor-pointer ${
+                  activeTab === 'advanced'
+                    ? 'bg-zinc-900 text-white dark:bg-[#2B2B32] dark:text-zinc-50 border border-transparent dark:border-white/[0.12] shadow-sm'
+                    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                }`}
+              >
+                <Layers
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    activeTab === 'advanced' ? 'text-white dark:text-zinc-100' : 'text-zinc-400 dark:text-zinc-500'
+                  }`}
+                />
+                <span>{isRtl ? 'ادونس' : 'Advanced'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* دکمه بروزرسانی */}
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => setRefreshTick((t) => t + 1)}
               title={isRtl ? 'بروزرسانی' : 'Refresh'}
               aria-label={isRtl ? 'بروزرسانی' : 'Refresh'}
-              className="w-8 h-8 rounded-full flex items-center justify-center text-slate-200 hover:bg-slate-800 border border-slate-700/70 transition shrink-0 cursor-pointer"
+              className="w-8 h-8 rounded-xl flex items-center justify-center bg-zinc-100 dark:bg-[#18181C] border border-zinc-200/80 dark:border-white/[0.07] text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-[#232329] hover:text-zinc-950 dark:hover:text-white transition shrink-0 cursor-pointer"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-indigo-400' : ''}`} />
-            </button>
-          </div>
-
-          {/* دکمه حالت موبایل */}
-          <button
-            type="button"
-            onClick={() => setMobileView((prev) => !prev)}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-bold transition shrink-0 cursor-pointer ${
-              mobileView
-                ? 'bg-[#252b3d] text-white border border-slate-600/60'
-                : 'text-slate-300 hover:bg-slate-800'
-            }`}
-          >
-            <Smartphone className="w-3.5 h-3.5 text-slate-400" />
-            <span>{isRtl ? 'حالت موبایل' : 'Mobile View'}</span>
-          </button>
-
-          {/* دکمه تمام صفحه */}
-          <button
-            type="button"
-            onClick={toggleFullscreen}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-bold text-slate-300 hover:bg-slate-800 transition shrink-0 cursor-pointer"
-          >
-            {isFullscreen ? (
-              <Minimize2 className="w-3.5 h-3.5 text-slate-400" />
-            ) : (
-              <Maximize2 className="w-3.5 h-3.5 text-slate-400" />
-            )}
-            <span>{isRtl ? 'تمام‌صفحه' : 'Fullscreen'}</span>
-          </button>
-        </div>
-
-        {/* ==================== ردیف انتخاب بازار (فیوچرز / اسپات) و تب‌های اصلی (Flow / ادونس) ==================== */}
-        <div className="w-full flex items-center justify-between gap-1.5 sm:gap-2">
-          {/* دکمه کپسولی انتخاب بازار */}
-          <div className="flex-1 min-w-0 sm:flex-none sm:w-56 flex items-center bg-[#10141f] border border-slate-800/90 rounded-full p-1">
-            <button
-              type="button"
-              onClick={() => setMarketType('futures')}
-              className={`flex-1 min-w-0 px-2 sm:px-4 py-1.5 rounded-full text-[11px] sm:text-xs font-black transition text-center whitespace-nowrap cursor-pointer ${
-                marketType === 'futures'
-                  ? 'bg-[#635bff] text-white shadow-md shadow-indigo-500/20'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              {isRtl ? 'فیوچرز' : 'Futures'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setMarketType('spot')}
-              className={`flex-1 min-w-0 px-2 sm:px-4 py-1.5 rounded-full text-[11px] sm:text-xs font-black transition text-center whitespace-nowrap cursor-pointer ${
-                marketType === 'spot'
-                  ? 'bg-[#635bff] text-white shadow-md shadow-indigo-500/20'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              {isRtl ? 'اسپات' : 'Spot'}
-            </button>
-          </div>
-
-          {/* دکمه کپسولی جابجایی بین Flow و ادونس */}
-          <div className="flex-1 min-w-0 sm:flex-none sm:w-64 flex items-center bg-[#10141f] border border-slate-800/90 rounded-full p-1">
-            <button
-              type="button"
-              onClick={() => setActiveTab('flow')}
-              className={`flex-1 min-w-0 flex items-center justify-center gap-1 px-2 sm:px-4 py-1.5 rounded-full text-[11px] sm:text-xs font-black transition whitespace-nowrap cursor-pointer ${
-                activeTab === 'flow'
-                  ? 'bg-[#252b3d] text-white border border-slate-600/60 shadow-sm'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <Activity
-                className={`w-3.5 h-3.5 shrink-0 ${
-                  activeTab === 'flow' ? 'text-[#635bff]' : ''
-                }`}
-              />
-              <span>Flow</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('advanced')}
-              className={`flex-1 min-w-0 flex items-center justify-center gap-1 px-2 sm:px-4 py-1.5 rounded-full text-[11px] sm:text-xs font-black transition whitespace-nowrap cursor-pointer ${
-                activeTab === 'advanced'
-                  ? 'bg-[#252b3d] text-white border border-slate-600/60 shadow-sm'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <Layers
-                className={`w-3.5 h-3.5 shrink-0 ${
-                  activeTab === 'advanced' ? 'text-[#635bff]' : ''
-                }`}
-              />
-              <span>{isRtl ? 'ادونس' : 'Advanced'}</span>
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-zinc-200' : ''}`} />
             </button>
           </div>
         </div>
 
         {/* ==================== تب ۱: FLOW (نقشه اصلی جریان نقدینگی - ۳۰ ارز بالا و ۳۰ ارز پایین) ==================== */}
         {activeTab === 'flow' && (
-          <div className="bg-[#0e111a] border border-slate-800/90 rounded-3xl p-3 sm:p-4 space-y-3">
-            {/* نوار تمام‌عرض تایم‌فریم‌ها */}
-            <div
-              dir="ltr"
-              className="w-full grid grid-cols-5 gap-1.5 bg-[#121624] border border-slate-800/90 rounded-full p-1.5"
-            >
-              {(['5m', '15m', '1h', '4h', '1d'] as const).map((tf) => (
-                <button
-                  key={tf}
-                  type="button"
-                  onClick={() => setTimeframe(tf)}
-                  className={`w-full py-2 rounded-full text-xs sm:text-sm font-black transition cursor-pointer ${
-                    timeframe === tf
-                      ? 'bg-[#252b3d] text-white border border-slate-600/60 shadow-sm'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  {tf}
-                </button>
-              ))}
-            </div>
+          <div className="bg-white dark:bg-[#111114] border border-zinc-200/90 dark:border-white/[0.08] rounded-2xl p-3 sm:p-4 space-y-3">
+            {/* پنل فیلترهای خاکستری یکدست */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-2">
+              {/* تایم‌فریم‌ها */}
+              <div
+                dir="ltr"
+                className="lg:col-span-5 grid grid-cols-5 gap-1 bg-zinc-100 dark:bg-[#17171B] border border-zinc-200/80 dark:border-white/[0.07] rounded-xl p-1"
+              >
+                {(['5m', '15m', '1h', '4h', '1d'] as const).map((tf) => (
+                  <button
+                    key={tf}
+                    type="button"
+                    onClick={() => setTimeframe(tf)}
+                    className={`w-full py-1.5 rounded-lg text-xs font-semibold tabular-nums transition cursor-pointer ${
+                      timeframe === tf
+                        ? 'bg-zinc-900 text-white dark:bg-[#2C2C33] dark:text-zinc-50 border border-transparent dark:border-white/[0.12] shadow-sm'
+                        : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 hover:bg-zinc-200/60 dark:hover:bg-[#202026]'
+                    }`}
+                  >
+                    {tf}
+                  </button>
+                ))}
+              </div>
 
-            {/* باکس فیلترها با دکمه‌های کپسولی گرد و سه‌ستونه منظم */}
-            <div className="bg-[#121624] border border-slate-800/80 rounded-3xl p-2.5 space-y-2">
-              <div className="grid grid-cols-3 gap-2">
+              {/* مرتب‌سازی */}
+              <div className="lg:col-span-4 grid grid-cols-3 gap-1 bg-zinc-100 dark:bg-[#17171B] border border-zinc-200/80 dark:border-white/[0.07] rounded-xl p-1">
                 {([
                   { id: 'flow', fa: 'بیشترین جریان', en: 'Top Flow' },
                   { id: 'volatility', fa: 'بیشترین نوسان', en: 'Volatility' },
@@ -1253,10 +1199,10 @@ export default function FlowView({ lang: appLang = 'fa', authHeaders }: FlowView
                     key={item.id}
                     type="button"
                     onClick={() => setSortBy(item.id)}
-                    className={`w-full py-2.5 px-2 rounded-full text-[11px] sm:text-xs font-black transition text-center truncate cursor-pointer ${
+                    className={`w-full py-1.5 px-2 rounded-lg text-[11px] sm:text-xs font-semibold transition text-center truncate cursor-pointer ${
                       sortBy === item.id
-                        ? 'bg-[#635bff] text-white shadow-md shadow-indigo-500/20'
-                        : 'bg-[#1a1f30] text-slate-300 hover:bg-[#23293f]'
+                        ? 'bg-zinc-900 text-white dark:bg-[#2C2C33] dark:text-zinc-50 border border-transparent dark:border-white/[0.12] shadow-sm'
+                        : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 hover:bg-zinc-200/60 dark:hover:bg-[#202026]'
                     }`}
                   >
                     {isRtl ? item.fa : item.en}
@@ -1264,20 +1210,21 @@ export default function FlowView({ lang: appLang = 'fa', authHeaders }: FlowView
                 ))}
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              {/* جهت جریان */}
+              <div className="lg:col-span-3 grid grid-cols-3 gap-1 bg-zinc-100 dark:bg-[#17171B] border border-zinc-200/80 dark:border-white/[0.07] rounded-xl p-1">
                 {([
                   { id: 'all', fa: 'همه', en: 'All' },
-                  { id: 'inflow', fa: 'فقط ورودی', en: 'Inflow Only' },
-                  { id: 'outflow', fa: 'فقط خروجی', en: 'Outflow Only' },
+                  { id: 'inflow', fa: 'فقط ورودی', en: 'Inflow' },
+                  { id: 'outflow', fa: 'فقط خروجی', en: 'Outflow' },
                 ] as const).map((dirItem) => (
                   <button
                     key={dirItem.id}
                     type="button"
                     onClick={() => setFlowDirFilter(dirItem.id)}
-                    className={`w-full py-2.5 px-2 rounded-full text-[11px] sm:text-xs font-black transition text-center truncate cursor-pointer ${
+                    className={`w-full py-1.5 px-2 rounded-lg text-[11px] sm:text-xs font-semibold transition text-center truncate cursor-pointer ${
                       flowDirFilter === dirItem.id
-                        ? 'bg-[#2e364f] text-white border border-slate-600/60'
-                        : 'bg-[#1a1f30] text-slate-300 hover:bg-[#23293f]'
+                        ? 'bg-zinc-900 text-white dark:bg-[#2C2C33] dark:text-zinc-50 border border-transparent dark:border-white/[0.12] shadow-sm'
+                        : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 hover:bg-zinc-200/60 dark:hover:bg-[#202026]'
                     }`}
                   >
                     {isRtl ? dirItem.fa : dirItem.en}
@@ -1287,7 +1234,7 @@ export default function FlowView({ lang: appLang = 'fa', authHeaders }: FlowView
             </div>
 
             {/* بوم اصلی نقشه جریان نقدینگی */}
-            <div dir="ltr" className="w-full overflow-x-auto pb-2">
+            <div dir="ltr" className="w-full overflow-x-auto pb-2 pt-1">
               <div
                 style={{ minWidth: '2460px' }}
                 className="w-full flex flex-col items-center pt-2 pb-4 select-none"
@@ -1300,20 +1247,20 @@ export default function FlowView({ lang: appLang = 'fa', authHeaders }: FlowView
                     return (
                       <div key={c.symbol} className="w-[74px] shrink-0 flex flex-col items-center">
                         <span
-                          className={`text-[11px] font-mono font-bold ${
-                            isPos ? 'text-emerald-400' : 'text-rose-400'
+                          className={`text-[11px] font-mono tabular-nums font-semibold ${
+                            isPos ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
                           }`}
                         >
                           {formatSignedMoney(c.netFlow)}
                         </span>
-                        <span className="text-[11px] font-black text-white mb-1.5">
+                        <span className="text-[11px] font-bold tracking-tight text-zinc-900 dark:text-zinc-100 mb-1.5">
                           {c.symbol}
                         </span>
                         <div
-                          className={`p-1 rounded-full border-2 ${
+                          className={`p-0.5 rounded-full border-[1.5px] bg-zinc-100 dark:bg-[#141418] ${
                             isPos
-                              ? 'border-emerald-500/80 shadow-[0_0_16px_rgba(16,185,129,0.25)]'
-                              : 'border-rose-500/80 shadow-[0_0_16px_rgba(244,63,94,0.25)]'
+                              ? 'border-emerald-500/65 shadow-[0_0_12px_rgba(16,185,129,0.14)]'
+                              : 'border-rose-500/65 shadow-[0_0_12px_rgba(244,63,94,0.14)]'
                           }`}
                         >
                           <CoinAvatar symbol={c.symbol} />
@@ -1329,37 +1276,45 @@ export default function FlowView({ lang: appLang = 'fa', authHeaders }: FlowView
                   })}
                 </div>
 
-                {/* نوار میانی استخر تتر (USDT) */}
+                {/* نوار میانی استخر تتر (USDT) با ظاهر گرافیتی خنثی */}
                 <div className="w-full px-4 z-10">
-                  <div className="w-full bg-[#121627] border-2 border-indigo-500/50 rounded-full py-2.5 px-6 flex items-center justify-between gap-4 shadow-[0_0_25px_rgba(99,102,241,0.18)]">
+                  <div className="w-full bg-zinc-100 dark:bg-[#16161A] border border-zinc-300/90 dark:border-white/[0.11] rounded-2xl py-2.5 px-6 flex items-center justify-between gap-4 shadow-sm dark:shadow-[0_10px_28px_rgba(0,0,0,0.45)]">
                     <div className="flex items-center gap-3">
-                      <div className="w-8 h-8 rounded-full bg-[#00a878] flex items-center justify-center text-[#0b101b] font-black text-base shadow-inner">
+                      <div className="w-8 h-8 rounded-full bg-zinc-200 dark:bg-[#232329] border border-zinc-300 dark:border-white/[0.1] flex items-center justify-center text-emerald-600 dark:text-emerald-400 font-black text-base">
                         ₮
                       </div>
-                      <span className="text-base font-black tracking-wider text-white font-mono">
+                      <span className="text-sm sm:text-base font-bold tracking-wider text-zinc-900 dark:text-zinc-100 font-mono">
                         USDT
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2 font-mono">
-                      <span className="text-xs font-bold text-slate-400">OUT</span>
-                      <span className="text-sm sm:text-base font-black text-rose-400">
+                    <div className="flex items-center gap-2 font-mono tabular-nums">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                        OUT
+                      </span>
+                      <span className="text-sm sm:text-base font-bold text-rose-600 dark:text-rose-400">
                         -{formatMoney(marketStats.outflowTotal)}
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2 font-mono">
-                      <span className="text-xs font-bold text-slate-400">IN</span>
-                      <span className="text-sm sm:text-base font-black text-emerald-400">
+                    <div className="flex items-center gap-2 font-mono tabular-nums">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                        IN
+                      </span>
+                      <span className="text-sm sm:text-base font-bold text-emerald-600 dark:text-emerald-400">
                         +{formatMoney(marketStats.inflowTotal)}
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2 font-mono">
-                      <span className="text-xs font-bold text-slate-400">NET</span>
+                    <div className="flex items-center gap-2 font-mono tabular-nums">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                        NET
+                      </span>
                       <span
-                        className={`text-sm sm:text-base font-black ${
-                          marketStats.netFlow >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                        className={`text-sm sm:text-base font-bold ${
+                          marketStats.netFlow >= 0
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-rose-600 dark:text-rose-400'
                         }`}
                       >
                         {formatSignedMoney(marketStats.netFlow)}
@@ -1382,20 +1337,20 @@ export default function FlowView({ lang: appLang = 'fa', authHeaders }: FlowView
                           />
                         </div>
                         <div
-                          className={`p-1 rounded-full border-2 ${
+                          className={`p-0.5 rounded-full border-[1.5px] bg-zinc-100 dark:bg-[#141418] ${
                             isPos
-                              ? 'border-emerald-500/80 shadow-[0_0_16px_rgba(16,185,129,0.25)]'
-                              : 'border-rose-500/80 shadow-[0_0_16px_rgba(244,63,94,0.25)]'
+                              ? 'border-emerald-500/65 shadow-[0_0_12px_rgba(16,185,129,0.14)]'
+                              : 'border-rose-500/65 shadow-[0_0_12px_rgba(244,63,94,0.14)]'
                           }`}
                         >
                           <CoinAvatar symbol={c.symbol} />
                         </div>
-                        <span className="text-[11px] font-black text-white mt-1.5">
+                        <span className="text-[11px] font-bold tracking-tight text-zinc-900 dark:text-zinc-100 mt-1.5">
                           {c.symbol}
                         </span>
                         <span
-                          className={`text-[11px] font-mono font-bold ${
-                            isPos ? 'text-emerald-400' : 'text-rose-400'
+                          className={`text-[11px] font-mono tabular-nums font-semibold ${
+                            isPos ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
                           }`}
                         >
                           {formatSignedMoney(c.netFlow)}
@@ -1411,23 +1366,23 @@ export default function FlowView({ lang: appLang = 'fa', authHeaders }: FlowView
 
         {/* ==================== تب ۲: ادونس (جریان نقدینگی دسته‌بندی‌ها) ==================== */}
         {activeTab === 'advanced' && (
-          <div className="space-y-4">
+          <div className="space-y-3">
             {/* دکمه‌های انتخاب جهت جریان دسته‌بندی‌ها */}
-            <div className="bg-[#0e111a] border border-slate-800/90 rounded-3xl p-3">
-              <div className="grid grid-cols-2 gap-2">
+            <div className="bg-white dark:bg-[#111114] border border-zinc-200/90 dark:border-white/[0.08] rounded-2xl p-2">
+              <div className="grid grid-cols-2 gap-1.5 bg-zinc-100 dark:bg-[#17171B] border border-zinc-200/80 dark:border-white/[0.07] rounded-xl p-1">
                 <button
                   type="button"
                   onClick={() => {
                     setAdvFlowMode('inflow');
                     setSelectedSector(null);
                   }}
-                  className={`py-2.5 px-3 rounded-full text-xs font-black flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
                     advFlowMode === 'inflow'
-                      ? 'bg-emerald-500 text-slate-950 shadow-lg shadow-emerald-500/20'
-                      : 'bg-[#171c2b] text-slate-300 hover:bg-[#1e2438]'
+                      ? 'bg-zinc-900 text-white dark:bg-[#2C2C33] dark:text-zinc-50 border border-transparent dark:border-white/[0.12] shadow-sm'
+                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
                   }`}
                 >
-                  <ArrowUp className="w-4 h-4" />
+                  <ArrowUp className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
                   <span>{isRtl ? 'ورودی نقدینگی دسته‌بندی‌ها' : 'Sector Inflows'}</span>
                 </button>
 
@@ -1437,50 +1392,58 @@ export default function FlowView({ lang: appLang = 'fa', authHeaders }: FlowView
                     setAdvFlowMode('outflow');
                     setSelectedSector(null);
                   }}
-                  className={`py-2.5 px-3 rounded-full text-xs font-black flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
                     advFlowMode === 'outflow'
-                      ? 'bg-rose-500 text-white shadow-lg shadow-rose-500/20'
-                      : 'bg-[#171c2b] text-slate-300 hover:bg-[#1e2438]'
+                      ? 'bg-zinc-900 text-white dark:bg-[#2C2C33] dark:text-zinc-50 border border-transparent dark:border-white/[0.12] shadow-sm'
+                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
                   }`}
                 >
-                  <ArrowDown className="w-4 h-4" />
+                  <ArrowDown className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400" />
                   <span>{isRtl ? 'خروجی نقدینگی دسته‌بندی‌ها' : 'Sector Outflows'}</span>
                 </button>
               </div>
             </div>
 
-            {/* نمودار افقی دسته‌بندی‌ها متصل به نوار کپسولی */}
-            <div dir="ltr" className="bg-[#0e111a] border border-slate-800/90 rounded-3xl p-4 overflow-x-auto">
+            {/* نمودار افقی دسته‌بندی‌ها متصل به نوار گرافیتی */}
+            <div dir="ltr" className="bg-white dark:bg-[#111114] border border-zinc-200/90 dark:border-white/[0.08] rounded-2xl p-4 overflow-x-auto">
               <div style={{ minWidth: '1040px' }} className="flex flex-col items-stretch select-none">
-                <div className="w-full bg-[#121627] border-2 border-indigo-500/50 rounded-full py-2.5 px-6 flex items-center justify-between gap-4 shadow-[0_0_20px_rgba(99,102,241,0.16)]">
+                <div className="w-full bg-zinc-100 dark:bg-[#16161A] border border-zinc-300/90 dark:border-white/[0.11] rounded-2xl py-2.5 px-6 flex items-center justify-between gap-4 shadow-sm dark:shadow-[0_10px_28px_rgba(0,0,0,0.45)]">
                   <div className="flex items-center gap-2.5">
-                    <span className="w-6 h-6 rounded-full bg-indigo-500/20 text-indigo-400 flex items-center justify-center">
+                    <span className="w-7 h-7 rounded-full bg-zinc-200 dark:bg-[#232329] border border-zinc-300 dark:border-white/[0.1] text-zinc-700 dark:text-zinc-300 flex items-center justify-center">
                       <Layers className="w-3.5 h-3.5" />
                     </span>
-                    <span className="text-xs sm:text-sm font-black tracking-wide text-white uppercase font-mono">
-                      SECTORS ({sectorData.length})
+                    <span className="text-xs sm:text-sm font-bold tracking-wide text-zinc-900 dark:text-zinc-100 uppercase font-mono">
+                      {isRtl ? `سکتورها (${sectorData.length})` : `SECTORS (${sectorData.length})`}
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2 font-mono">
-                    <span className="text-xs font-bold text-slate-400">OUT</span>
-                    <span className="text-sm font-black text-rose-400">
+                  <div className="flex items-center gap-2 font-mono tabular-nums">
+                    <span className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+                      {isRtl ? 'خروج' : 'OUT'}
+                    </span>
+                    <span className="text-sm font-bold text-rose-600 dark:text-rose-400">
                       -{formatMoney(marketStats.outflowTotal)}
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2 font-mono">
-                    <span className="text-xs font-bold text-slate-400">IN</span>
-                    <span className="text-sm font-black text-emerald-400">
+                  <div className="flex items-center gap-2 font-mono tabular-nums">
+                    <span className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+                      {isRtl ? 'ورود' : 'IN'}
+                    </span>
+                    <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
                       +{formatMoney(marketStats.inflowTotal)}
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2 font-mono">
-                    <span className="text-xs font-bold text-slate-400">NET</span>
+                  <div className="flex items-center gap-2 font-mono tabular-nums">
+                    <span className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+                      {isRtl ? 'خالص' : 'NET'}
+                    </span>
                     <span
-                      className={`text-sm font-black ${
-                        marketStats.netFlow >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                      className={`text-sm font-bold ${
+                        marketStats.netFlow >= 0
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400'
                       }`}
                     >
                       {formatSignedMoney(marketStats.netFlow)}
@@ -1512,30 +1475,30 @@ export default function FlowView({ lang: appLang = 'fa', authHeaders }: FlowView
                           />
                         </div>
                         <div
-                          className={`p-1 rounded-full border-2 transition-all ${
+                          className={`p-0.5 rounded-full border-[1.5px] transition-all bg-zinc-100 dark:bg-[#141418] ${
                             isSelected
                               ? isIn
-                                ? 'border-emerald-400 scale-110 shadow-[0_0_20px_rgba(16,185,129,0.4)]'
-                                : 'border-rose-400 scale-110 shadow-[0_0_20px_rgba(244,63,94,0.4)]'
+                                ? 'border-emerald-400 scale-105 shadow-[0_0_16px_rgba(16,185,129,0.28)]'
+                                : 'border-rose-400 scale-105 shadow-[0_0_16px_rgba(244,63,94,0.28)]'
                               : isIn
-                              ? 'border-emerald-500/80 shadow-[0_0_16px_rgba(16,185,129,0.2)] group-hover:scale-105'
-                              : 'border-rose-500/80 shadow-[0_0_16px_rgba(244,63,94,0.2)] group-hover:scale-105'
+                              ? 'border-emerald-500/60 group-hover:scale-105'
+                              : 'border-rose-500/60 group-hover:scale-105'
                           }`}
                         >
                           <div
-                            className={`w-11 h-11 rounded-full flex items-center justify-center bg-[#121826] ${
-                              isIn ? 'text-emerald-400' : 'text-rose-400'
+                            className={`w-11 h-11 rounded-full flex items-center justify-center bg-zinc-200/80 dark:bg-[#1C1C22] ${
+                              isIn ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
                             }`}
                           >
                             {getSectorIcon(sec.name)}
                           </div>
                         </div>
-                        <span className="text-[11px] font-black text-white mt-2 text-center leading-tight">
-                          {sec.name} ({list.length})
+                        <span className="text-[11px] font-bold text-zinc-900 dark:text-zinc-100 mt-2 text-center leading-tight">
+                          {isRtl ? (SECTOR_LABELS_FA[sec.name] ?? sec.name) : sec.name} ({list.length})
                         </span>
                         <span
-                          className={`text-[11px] font-mono font-bold mt-0.5 ${
-                            isIn ? 'text-emerald-400' : 'text-rose-400'
+                          className={`text-[11px] font-mono tabular-nums font-semibold mt-0.5 ${
+                            isIn ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
                           }`}
                         >
                           {isIn ? `+${formatMoney(amount)}` : `-${formatMoney(amount)}`}
@@ -1561,39 +1524,47 @@ export default function FlowView({ lang: appLang = 'fa', authHeaders }: FlowView
                 );
 
                 return (
-                  <div className="bg-[#0e111a] border border-slate-800 rounded-3xl p-4 space-y-3">
+                  <div className="bg-white dark:bg-[#111114] border border-zinc-200/90 dark:border-white/[0.08] rounded-2xl p-4 space-y-3">
                     {/* هدر خلاصه دسته‌بندی انتخاب‌شده */}
                     <div
                       dir="ltr"
-                      className="flex items-center justify-between gap-3 bg-[#131826] border border-slate-800 rounded-2xl p-3.5"
+                      className="flex items-center justify-between gap-3 bg-zinc-100 dark:bg-[#16161A] border border-zinc-200/80 dark:border-white/[0.08] rounded-xl p-3.5"
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <div
-                          className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-zinc-200 dark:bg-[#222228] border border-zinc-300 dark:border-white/[0.08] ${
                             isIn
-                              ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                              : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-rose-600 dark:text-rose-400'
                           }`}
                         >
                           {getSectorIcon(sec.name)}
                         </div>
                         <div className="min-w-0">
-                          <div className="text-base font-black text-white truncate">{sec.name}</div>
-                          <div className="text-xs text-slate-400 truncate">
-                            {isIn
-                              ? `All ${displayCoins.length} Bought Assets`
-                              : `All ${displayCoins.length} Sold Assets`}
+                          <div className="text-base font-bold text-zinc-900 dark:text-zinc-100 truncate">
+                            {isRtl ? (SECTOR_LABELS_FA[sec.name] ?? sec.name) : sec.name}
+                          </div>
+                          <div className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                            {isRtl
+                              ? isIn
+                                ? `تمام ${displayCoins.length} ارز با ورود پول`
+                                : `تمام ${displayCoins.length} ارز با خروج پول`
+                              : isIn
+                                ? `All ${displayCoins.length} Bought Assets`
+                                : `All ${displayCoins.length} Sold Assets`}
                           </div>
                         </div>
                       </div>
 
                       <div className="text-right shrink-0">
-                        <div className="text-[10px] font-bold text-slate-400 uppercase">
-                          ALL {displayCoins.length} {isIn ? 'INFLOW' : 'OUTFLOW'}
+                        <div className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400 uppercase">
+                          {isRtl
+                            ? `مجموع ${displayCoins.length} ${isIn ? 'ورود' : 'خروج'}`
+                            : `ALL ${displayCoins.length} ${isIn ? 'INFLOW' : 'OUTFLOW'}`}
                         </div>
                         <div
-                          className={`text-lg font-black font-mono ${
-                            isIn ? 'text-emerald-400' : 'text-rose-400'
+                          className={`text-lg font-bold font-mono tabular-nums ${
+                            isIn ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
                           }`}
                         >
                           {totalAmount > 0
@@ -1606,7 +1577,7 @@ export default function FlowView({ lang: appLang = 'fa', authHeaders }: FlowView
                     </div>
 
                     {displayCoins.length === 0 ? (
-                      <div className="text-center py-8 text-xs text-slate-400">
+                      <div className="text-center py-8 text-xs text-zinc-500 dark:text-zinc-400">
                         {isRtl
                           ? 'در این دسته‌بندی ارزی در این جهت ثبت نشده است.'
                           : 'No assets in this direction for this sector.'}
@@ -1617,44 +1588,50 @@ export default function FlowView({ lang: appLang = 'fa', authHeaders }: FlowView
                           style={{ minWidth: `${Math.max(640, displayCoins.length * 88)}px` }}
                           className="flex flex-col items-stretch select-none"
                         >
-                          {/* نوار افقی کپسولی متصل به بالای فلش‌های ارزها */}
-                          <div className="w-full bg-[#121627] border-2 border-indigo-500/50 rounded-full py-2.5 px-6 flex items-center justify-between gap-4 shadow-[0_0_20px_rgba(99,102,241,0.16)]">
+                          {/* نوار افقی گرافیتی متصل به بالای فلش‌های ارزها */}
+                          <div className="w-full bg-zinc-100 dark:bg-[#16161A] border border-zinc-300/90 dark:border-white/[0.11] rounded-2xl py-2.5 px-6 flex items-center justify-between gap-4 shadow-sm dark:shadow-[0_10px_28px_rgba(0,0,0,0.45)]">
                             <div className="flex items-center gap-2.5">
                               <span
-                                className={`w-6 h-6 rounded-full flex items-center justify-center ${
+                                className={`w-6 h-6 rounded-full flex items-center justify-center bg-zinc-200 dark:bg-[#232329] ${
                                   isIn
-                                    ? 'bg-emerald-500/20 text-emerald-400'
-                                    : 'bg-rose-500/20 text-rose-400'
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : 'text-rose-600 dark:text-rose-400'
                                 }`}
                               >
                                 {getSectorIcon(sec.name)}
                               </span>
-                              <span className="text-xs sm:text-sm font-black tracking-wide text-white uppercase font-mono">
-                                {sec.name} ({displayCoins.length})
+                              <span className="text-xs sm:text-sm font-bold tracking-wide text-zinc-900 dark:text-zinc-100 uppercase font-mono">
+                                {isRtl ? (SECTOR_LABELS_FA[sec.name] ?? sec.name) : sec.name} ({displayCoins.length})
                               </span>
                             </div>
 
-                            <div className="flex items-center gap-2 font-mono">
-                              <span className="text-xs font-bold text-slate-400">OUT</span>
-                              <span className="text-sm font-black text-rose-400">
+                            <div className="flex items-center gap-2 font-mono tabular-nums">
+                              <span className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+                                {isRtl ? 'خروج' : 'OUT'}
+                              </span>
+                              <span className="text-sm font-bold text-rose-600 dark:text-rose-400">
                                 -{formatMoney(sec.outflow)}
                               </span>
                             </div>
 
-                            <div className="flex items-center gap-2 font-mono">
-                              <span className="text-xs font-bold text-slate-400">IN</span>
-                              <span className="text-sm font-black text-emerald-400">
+                            <div className="flex items-center gap-2 font-mono tabular-nums">
+                              <span className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+                                {isRtl ? 'ورود' : 'IN'}
+                              </span>
+                              <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
                                 +{formatMoney(sec.inflow)}
                               </span>
                             </div>
 
-                            <div className="flex items-center gap-2 font-mono">
-                              <span className="text-xs font-bold text-slate-400">NET</span>
+                            <div className="flex items-center gap-2 font-mono tabular-nums">
+                              <span className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+                                {isRtl ? 'خالص' : 'NET'}
+                              </span>
                               <span
-                                className={`text-sm font-black ${
+                                className={`text-sm font-bold ${
                                   sec.inflow - sec.outflow >= 0
-                                    ? 'text-emerald-400'
-                                    : 'text-rose-400'
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : 'text-rose-600 dark:text-rose-400'
                                 }`}
                               >
                                 {formatSignedMoney(sec.inflow - sec.outflow)}
@@ -1678,20 +1655,22 @@ export default function FlowView({ lang: appLang = 'fa', authHeaders }: FlowView
                                     />
                                   </div>
                                   <div
-                                    className={`p-1 rounded-full border-2 ${
+                                    className={`p-0.5 rounded-full border-[1.5px] bg-zinc-100 dark:bg-[#141418] ${
                                       isIn
-                                        ? 'border-emerald-500/80 shadow-[0_0_16px_rgba(16,185,129,0.25)]'
-                                        : 'border-rose-500/80 shadow-[0_0_16px_rgba(244,63,94,0.25)]'
+                                        ? 'border-emerald-500/65 shadow-[0_0_12px_rgba(16,185,129,0.14)]'
+                                        : 'border-rose-500/65 shadow-[0_0_12px_rgba(244,63,94,0.14)]'
                                     }`}
                                   >
                                     <CoinAvatar symbol={c.symbol} />
                                   </div>
-                                  <span className="text-[11px] font-black text-white mt-1.5">
+                                  <span className="text-[11px] font-bold tracking-tight text-zinc-900 dark:text-zinc-100 mt-1.5">
                                     {c.symbol}
                                   </span>
                                   <span
-                                    className={`text-[11px] font-mono font-bold ${
-                                      isIn ? 'text-emerald-400' : 'text-rose-400'
+                                    className={`text-[11px] font-mono tabular-nums font-semibold ${
+                                      isIn
+                                        ? 'text-emerald-600 dark:text-emerald-400'
+                                        : 'text-rose-600 dark:text-rose-400'
                                     }`}
                                   >
                                     {formatSignedMoney(c.netFlow)}

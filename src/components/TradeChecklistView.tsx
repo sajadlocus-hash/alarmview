@@ -258,6 +258,108 @@ const DEFAULT_MONEY_CALC: MoneyCalcState = {
   feePctStr: '0',
 };
 
+type SemanticOptionTone = 'emerald' | 'amber' | 'rose' | 'violet';
+
+function getChecklistOptionTone(
+  optId: string,
+  labelEn = '',
+  labelFa = '',
+): SemanticOptionTone {
+  const id = optId.trim().toLowerCase();
+  if (
+    id === 'uptrend' ||
+    id === 'increasing' ||
+    id === 'suitable' ||
+    id === 'yes' ||
+    id === 'appropriate' ||
+    id === 'close'
+  ) {
+    return 'emerald';
+  }
+  if (
+    id === 'range' ||
+    id === 'normal' ||
+    id === 'far' ||
+    id === 'big' ||
+    id === 'small'
+  ) {
+    return 'amber';
+  }
+  if (
+    id === 'downtrend' ||
+    id === 'decreasing' ||
+    id === 'bad' ||
+    id === 'no'
+  ) {
+    return 'rose';
+  }
+
+  const combined = `${labelEn} ${labelFa}`.toLowerCase();
+  if (
+    /(downtrend|decreasing|\bbad\b|\bno\b|\bfail\b|نزولی|کاهشی|ضعیف|خیر|نامناسب|منفی|رد)/i.test(
+      combined,
+    )
+  ) {
+    return 'rose';
+  }
+  if (
+    /(uptrend|increasing|suitable|appropriate|\byes\b|\bpass\b|\bgood\b|صعودی|افزایشی|مناسب|بله|خوب|تایید)/i.test(
+      combined,
+    )
+  ) {
+    return 'emerald';
+  }
+  if (
+    /(\brange\b|\bnormal\b|رنج|ثابت|خنثی|معمولی|متوسط)/i.test(combined)
+  ) {
+    return 'amber';
+  }
+  return 'violet';
+}
+
+const CARD_TONE_CLS: Record<SemanticOptionTone, string> = {
+  emerald:
+    'border-emerald-400/70 dark:border-emerald-500/45 bg-emerald-50/50 dark:bg-[#0D1311]',
+  amber:
+    'border-amber-400/70 dark:border-amber-500/45 bg-amber-50/50 dark:bg-[#14110B]',
+  rose: 'border-rose-400/70 dark:border-rose-500/45 bg-rose-50/50 dark:bg-[#150D10]',
+  violet:
+    'bg-white dark:bg-[#0C0E14] border-[#5561FF]/45 dark:border-[#636DFF]/45',
+};
+
+const BUTTON_SELECTED_TONE_CLS: Record<SemanticOptionTone, string> = {
+  emerald:
+    'bg-emerald-500/20 border border-emerald-500 text-emerald-700 dark:text-emerald-300 font-semibold shadow-[0_0_12px_rgba(16,185,129,0.18)]',
+  amber:
+    'bg-amber-500/20 border border-amber-500 text-amber-700 dark:text-amber-300 font-semibold shadow-[0_0_12px_rgba(245,158,11,0.18)]',
+  rose: 'bg-rose-500/20 border border-rose-500 text-rose-700 dark:text-rose-300 font-semibold shadow-[0_0_12px_rgba(244,63,94,0.18)]',
+  violet:
+    'bg-[#5561FF] dark:bg-[#5B66FF] text-white border border-[#6C76FF] shadow-[0_0_16px_rgba(91,102,255,0.35)]',
+};
+
+const BUTTON_UNSELECTED_HOVER_CLS: Record<SemanticOptionTone, string> = {
+  emerald:
+    'hover:border-emerald-500/50 hover:text-emerald-600 dark:hover:text-emerald-300',
+  amber:
+    'hover:border-amber-500/50 hover:text-amber-600 dark:hover:text-amber-300',
+  rose: 'hover:border-rose-500/50 hover:text-rose-600 dark:hover:text-rose-300',
+  violet: 'hover:border-slate-300 dark:hover:border-white/[0.18] hover:text-slate-950 dark:hover:text-white',
+};
+
+const CHECK_BADGE_TONE_CLS: Record<SemanticOptionTone, string> = {
+  emerald: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
+  amber: 'bg-amber-500/15 text-amber-600 dark:text-amber-400',
+  rose: 'bg-rose-500/15 text-rose-600 dark:text-rose-400',
+  violet: 'bg-[#5561FF]/15 text-[#5561FF] dark:text-[#7A83FF]',
+};
+
+const SAVED_ANSWER_TONE_CLS: Record<SemanticOptionTone, string> = {
+  emerald: 'text-emerald-600 dark:text-emerald-400',
+  amber: 'text-amber-600 dark:text-amber-400',
+  rose: 'text-rose-600 dark:text-rose-400',
+  violet: 'text-slate-900 dark:text-zinc-100',
+};
+
 export default function TradeChecklistView({
   lang,
   userScopeKey,
@@ -359,8 +461,11 @@ export default function TradeChecklistView({
   latestSnapshotRef.current = serverSnapshot;
   const lastSyncedJsonRef = useRef<string>(serverSnapshot);
 
+  const authHeadersRef = useRef(authHeaders);
+  authHeadersRef.current = authHeaders;
+
   useEffect(() => {
-    if (!authHeaders) {
+    if (!authHeadersRef.current) {
       serverHydratedRef.current = true;
       return;
     }
@@ -368,7 +473,7 @@ export default function TradeChecklistView({
     serverHydratedRef.current = false;
     void fetch('/api/trade-checklist', {
       cache: 'no-store',
-      headers: authHeaders(),
+      headers: authHeadersRef.current(),
     })
       .then(async (res) => {
         if (!res.ok) return null;
@@ -453,15 +558,17 @@ export default function TradeChecklistView({
     return () => {
       active = false;
     };
-  }, [authHeaders, scope]);
+  }, [scope]);
 
   useEffect(() => {
-    if (!authHeaders || !serverHydratedRef.current) return;
+    if (!authHeadersRef.current || !serverHydratedRef.current) return;
     if (serverSnapshot === lastSyncedJsonRef.current) return;
     const timer = window.setTimeout(() => {
       void fetch('/api/trade-checklist', {
         method: 'PUT',
-        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        headers: authHeadersRef.current?.({ 'Content-Type': 'application/json' }) ?? {
+          'Content-Type': 'application/json',
+        },
         body: serverSnapshot,
       })
         .then((res) => {
@@ -474,7 +581,7 @@ export default function TradeChecklistView({
         });
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [authHeaders, serverSnapshot]);
+  }, [serverSnapshot]);
 
   useEffect(() => {
     writeStorageJson(customListsKey, customLists);
@@ -973,13 +1080,24 @@ export default function TradeChecklistView({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
               {activeList.items.map((item) => {
                 const selectedOptionId = activeAnswers[item.id];
+                const selectedOption = selectedOptionId
+                  ? item.options.find((o) => o.id === selectedOptionId)
+                  : undefined;
                 const isAnswered = Boolean(selectedOptionId);
+                const cardSemanticTone: SemanticOptionTone = selectedOption
+                  ? getChecklistOptionTone(
+                      selectedOption.id,
+                      selectedOption.labelEn,
+                      selectedOption.labelFa,
+                    )
+                  : 'violet';
+
                 return (
                   <div
                     key={item.id}
                     className={`rounded-2xl p-4 sm:p-5 border transition-colors duration-150 ${
                       isAnswered
-                        ? 'bg-white dark:bg-[#0C0E14] border-[#5561FF]/45 dark:border-[#636DFF]/45'
+                        ? CARD_TONE_CLS[cardSemanticTone]
                         : 'bg-white dark:bg-[#0B0C10] border-slate-200/90 dark:border-white/[0.08]'
                     }`}
                   >
@@ -988,7 +1106,9 @@ export default function TradeChecklistView({
                         {isFa ? item.titleFa : item.titleEn}
                       </h2>
                       {isAnswered && (
-                        <span className="w-5 h-5 rounded-full bg-[#5561FF]/15 text-[#5561FF] dark:text-[#7A83FF] flex items-center justify-center shrink-0">
+                        <span
+                          className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${CHECK_BADGE_TONE_CLS[cardSemanticTone]}`}
+                        >
                           <Check className="w-3 h-3" strokeWidth={2.6} />
                         </span>
                       )}
@@ -997,6 +1117,11 @@ export default function TradeChecklistView({
                     <div className="flex flex-wrap items-center gap-2">
                       {item.options.map((option) => {
                         const isSelected = selectedOptionId === option.id;
+                        const optTone = getChecklistOptionTone(
+                          option.id,
+                          option.labelEn,
+                          option.labelFa,
+                        );
                         return (
                           <button
                             key={option.id}
@@ -1005,8 +1130,8 @@ export default function TradeChecklistView({
                             aria-pressed={isSelected}
                             className={`min-h-[40px] px-4 py-2 rounded-full text-xs sm:text-sm font-medium transition-all duration-150 cursor-pointer whitespace-nowrap active:scale-[0.97] ${
                               isSelected
-                                ? 'bg-[#5561FF] dark:bg-[#5B66FF] text-white border border-[#6C76FF] shadow-[0_0_16px_rgba(91,102,255,0.35)]'
-                                : 'bg-slate-100/90 dark:bg-[#14161D] text-slate-700 dark:text-[#9CA3B2] border border-slate-200/90 dark:border-white/[0.08] hover:border-slate-300 dark:hover:border-white/[0.18] hover:text-slate-950 dark:hover:text-white'
+                                ? BUTTON_SELECTED_TONE_CLS[optTone]
+                                : `bg-slate-100/90 dark:bg-[#14161D] text-slate-700 dark:text-[#9CA3B2] border border-slate-200/90 dark:border-white/[0.08] ${BUTTON_UNSELECTED_HOVER_CLS[optTone]}`
                             }`}
                           >
                             {isFa ? option.labelFa : option.labelEn}
@@ -1216,19 +1341,28 @@ export default function TradeChecklistView({
                         </div>
 
                         <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
-                          {snap.answers.map((ans, idx) => (
-                            <div
-                              key={idx}
-                              className="flex items-baseline justify-between gap-1.5 border-b border-slate-200/60 dark:border-white/[0.04] pb-1"
-                            >
-                              <span className="text-slate-500 dark:text-[#7E8494] truncate">
-                                {isFa ? ans.questionFa : ans.questionEn}
-                              </span>
-                              <strong className="font-semibold text-slate-900 dark:text-zinc-100 whitespace-nowrap">
-                                {isFa ? ans.answerFa : ans.answerEn}
-                              </strong>
-                            </div>
-                          ))}
+                          {snap.answers.map((ans, idx) => {
+                            const ansTone = getChecklistOptionTone(
+                              '',
+                              ans.answerEn,
+                              ans.answerFa,
+                            );
+                            return (
+                              <div
+                                key={idx}
+                                className="flex items-baseline justify-between gap-1.5 border-b border-slate-200/60 dark:border-white/[0.04] pb-1"
+                              >
+                                <span className="text-slate-500 dark:text-[#7E8494] truncate">
+                                  {isFa ? ans.questionFa : ans.questionEn}
+                                </span>
+                                <strong
+                                  className={`font-semibold whitespace-nowrap ${SAVED_ANSWER_TONE_CLS[ansTone]}`}
+                                >
+                                  {isFa ? ans.answerFa : ans.answerEn}
+                                </strong>
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
 

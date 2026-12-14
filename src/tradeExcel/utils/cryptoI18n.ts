@@ -9,6 +9,7 @@ export interface CryptoLabels {
   modeLive: string;
   modeBacktest: string;
   modeForward: string;
+  modeProp: string;
 
   navCryptoShort: string;
   navAnalytics: string;
@@ -259,6 +260,38 @@ export interface CryptoLabels {
   pnlCardTelegramSent: string;
   pnlCardTelegramFailed: string;
 
+  shareBtn: string;
+  shareSelectedBtn: string;
+  shareFilteredBtn: string;
+  shareModalTitle: string;
+  shareModalSubtitle: string;
+  shareScopeLabel: string;
+  shareScopeAll: string;
+  shareScopeFiltered: string;
+  shareScopeSelected: string;
+  shareHideAmounts: string;
+  shareHideAmountsHint: string;
+  shareTelegramGroup: string;
+  shareExternalGroup: string;
+  shareSendXlsxTelegram: string;
+  shareSendSummaryTelegram: string;
+  shareExternalXlsx: string;
+  shareExternalText: string;
+  shareCopyText: string;
+  shareDownloadXlsx: string;
+  shareDownloadCsv: string;
+  shareSentTelegramXlsx: string;
+  shareSentTelegramSummary: string;
+  shareTelegramFailed: string;
+  shareFileReady: string;
+  shareWebViewFallback: string;
+  shareCopied: string;
+  shareNoRows: string;
+  shareSending: string;
+  sharePreviewTrades: string;
+  sharePreviewWinRate: string;
+  sharePreviewNetPnl: string;
+
   analyticsBaseLabel: string;
   analyticsOpenPartialLabel: string;
   analyticsSelectedBadge: string;
@@ -329,6 +362,7 @@ export const CRYPTO_LABELS: Record<AppLang, CryptoLabels> = {
     modeLive: 'اکسل ترید',
     modeBacktest: 'بک‌تست',
     modeForward: 'فوروارد تست',
+    modeProp: 'پراپ',
 
     navCryptoShort: 'اکسل کریپتو',
     navAnalytics: 'تحلیل عملکرد',
@@ -579,6 +613,38 @@ export const CRYPTO_LABELS: Record<AppLang, CryptoLabels> = {
     pnlCardTelegramSent: 'کارت PnL با موفقیت به ربات تلگرام ارسال شد.',
     pnlCardTelegramFailed: 'ارسال کارت PnL به تلگرام ناموفق بود.',
 
+    shareBtn: 'اشتراک‌گذاری',
+    shareSelectedBtn: 'اشتراک‌گذاری',
+    shareFilteredBtn: 'اشتراک فیلترشده',
+    shareModalTitle: 'اشتراک‌گذاری اکسل ترید',
+    shareModalSubtitle: 'فایل واقعی اکسل (.xlsx) یا گزارش خلاصه را به تلگرام یا هر برنامه دیگری برای بقیه ارسال کنید',
+    shareScopeLabel: 'محدوده پوزیشن‌ها',
+    shareScopeAll: 'همه پوزیشن‌ها',
+    shareScopeFiltered: 'نتایج فیلتر',
+    shareScopeSelected: 'انتخاب‌شده‌ها',
+    shareHideAmounts: 'مخفی‌کردن مبالغ دلاری ($)',
+    shareHideAmountsHint: 'مقادیر دلاری ورود، مارجین، حجم و سود به *** تغییر می‌کند',
+    shareTelegramGroup: 'ارسال مستقیم به ربات تلگرام',
+    shareExternalGroup: 'ارسال به دیگران و اپلیکیشن‌ها',
+    shareSendXlsxTelegram: 'ارسال فایل اکسل (.xlsx) به تلگرام',
+    shareSendSummaryTelegram: 'ارسال گزارش خلاصه متنی به تلگرام',
+    shareExternalXlsx: 'اشتراک‌گذاری فایل .xlsx',
+    shareExternalText: 'اشتراک‌گذاری گزارش متنی',
+    shareCopyText: 'کپی گزارش متنی',
+    shareDownloadXlsx: 'دانلود .xlsx',
+    shareDownloadCsv: 'دانلود .csv',
+    shareSentTelegramXlsx: 'فایل اکسل با موفقیت به تلگرام ارسال شد.',
+    shareSentTelegramSummary: 'گزارش خلاصه به تلگرام ارسال شد.',
+    shareTelegramFailed: 'ارسال به تلگرام ناموفق بود.',
+    shareFileReady: 'فایل اکسل آماده ارسال است.',
+    shareWebViewFallback: 'مرورگر داخلی تلگرام اشتراک فایل را مسدود کرد؛ فایل ذخیره شد یا از دکمه تلگرام ارسال کنید.',
+    shareCopied: 'گزارش متنی در کلیپ‌بورد کپی شد.',
+    shareNoRows: 'هیچ پوزیشنی در این محدوده وجود ندارد.',
+    shareSending: 'در حال ارسال...',
+    sharePreviewTrades: 'تعداد معامله',
+    sharePreviewWinRate: 'وین‌ریت',
+    sharePreviewNetPnl: 'سود / ضرر خالص',
+
     analyticsBaseLabel: 'سرمایه پایه',
     analyticsOpenPartialLabel: 'سیو سود باز',
     analyticsSelectedBadge: 'بخش فعال',
@@ -647,6 +713,7 @@ export const CRYPTO_LABELS: Record<AppLang, CryptoLabels> = {
     modeLive: 'Trade Excel',
     modeBacktest: 'Backtest',
     modeForward: 'Forward Test',
+    modeProp: 'Prop',
 
     navCryptoShort: 'Crypto Excel',
     navAnalytics: 'Analytics',
@@ -896,6 +963,38 @@ export const CRYPTO_LABELS: Record<AppLang, CryptoLabels> = {
     pnlCardSending: 'Sending...',
     pnlCardTelegramSent: 'PnL card sent to Telegram bot.',
     pnlCardTelegramFailed: 'Failed to send PnL card to Telegram.',
+
+    shareBtn: 'Share',
+    shareSelectedBtn: 'Share',
+    shareFilteredBtn: 'Share Filtered',
+    shareModalTitle: 'Share Trade Excel',
+    shareModalSubtitle: 'Send the real .xlsx workbook or text report to Telegram or share with anyone',
+    shareScopeLabel: 'Positions Scope',
+    shareScopeAll: 'All Trades',
+    shareScopeFiltered: 'Filtered',
+    shareScopeSelected: 'Selected',
+    shareHideAmounts: 'Hide dollar amounts ($)',
+    shareHideAmountsHint: 'Masks entry prices, margin, size, and USD PnL with ***',
+    shareTelegramGroup: 'Send directly to Telegram bot',
+    shareExternalGroup: 'Share with other people & apps',
+    shareSendXlsxTelegram: 'Send .xlsx Workbook to Telegram',
+    shareSendSummaryTelegram: 'Send Text Summary to Telegram',
+    shareExternalXlsx: 'Share .xlsx File',
+    shareExternalText: 'Share Text Report',
+    shareCopyText: 'Copy Report',
+    shareDownloadXlsx: 'Download .xlsx',
+    shareDownloadCsv: 'Download .csv',
+    shareSentTelegramXlsx: 'Excel workbook sent to Telegram.',
+    shareSentTelegramSummary: 'Text summary sent to Telegram.',
+    shareTelegramFailed: 'Failed to send to Telegram.',
+    shareFileReady: 'Excel file is ready to share.',
+    shareWebViewFallback: 'In-app browser blocked native file share; downloaded file or send via Telegram.',
+    shareCopied: 'Text report copied to clipboard.',
+    shareNoRows: 'No trades found in the selected scope.',
+    shareSending: 'Sending...',
+    sharePreviewTrades: 'Trades',
+    sharePreviewWinRate: 'Win Rate',
+    sharePreviewNetPnl: 'Net PnL',
 
     analyticsBaseLabel: 'Initial Capital',
     analyticsOpenPartialLabel: 'Open Partial',

@@ -71,6 +71,9 @@ const VALID_FILTER_METRICS = new Set<string>([
 ]);
 
 let storeCache: Record<string, UserPreferences> | null = null;
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+let persistChain: Promise<void> = Promise.resolve();
+let persistRevision = 0;
 
 function ensureStoreLoaded(): Record<string, UserPreferences> {
   if (storeCache) return storeCache;
@@ -93,20 +96,34 @@ function ensureStoreLoaded(): Record<string, UserPreferences> {
   return storeCache;
 }
 
+async function writeStoreAsync(): Promise<void> {
+  if (!storeCache) return;
+  const serialized = JSON.stringify(storeCache);
+  await fs.promises.mkdir(DATA_DIR, { recursive: true });
+  const tmp = `${WORKSPACE_FILE}.${process.pid}.${Date.now()}.tmp`;
+  await fs.promises.writeFile(tmp, serialized, 'utf-8');
+  await fs.promises.rename(tmp, WORKSPACE_FILE);
+  void syncKvToPostgres('lcw:workspaces', serialized);
+}
+
 function persistStore(): void {
   if (!storeCache) return;
-  try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    const serialized = JSON.stringify(storeCache, null, 2);
-    const tmp = `${WORKSPACE_FILE}.tmp`;
-    fs.writeFileSync(tmp, serialized, 'utf-8');
-    fs.renameSync(tmp, WORKSPACE_FILE);
-    void syncKvToPostgres('lcw:workspaces', serialized);
-  } catch (err) {
-    console.error('[LCW Workspace] Failed writing store:', err);
-  }
+  persistRevision += 1;
+  if (persistTimer) return;
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    const revAtStart = persistRevision;
+    persistChain = persistChain
+      .then(() => writeStoreAsync())
+      .catch((err) => {
+        console.error('[LCW Workspace] Failed writing store:', err);
+      })
+      .finally(() => {
+        if (persistRevision !== revAtStart && !persistTimer) {
+          persistStore();
+        }
+      });
+  }, 120);
 }
 
 function cloneDefaultPreferences(): UserPreferences {

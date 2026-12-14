@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Award,
   Check,
   Download,
   FileSpreadsheet,
@@ -56,6 +57,7 @@ export function TradeExcelSettingsSheet({
     live: String(settings.initialBalanceByMode.live),
     backtest: String(settings.initialBalanceByMode.backtest),
     forward: String(settings.initialBalanceByMode.forward),
+    prop: String(settings.initialBalanceByMode.prop),
   });
   const [savedFlag, setSavedFlag] = useState(false);
   const [balanceError, setBalanceError] = useState<string | null>(null);
@@ -69,13 +71,16 @@ export function TradeExcelSettingsSheet({
       ? t.modeLive
       : excelMode === 'backtest'
         ? t.modeBacktest
-        : t.modeForward;
+        : excelMode === 'forward'
+          ? t.modeForward
+          : t.modeProp;
 
   useEffect(() => {
     setBalanceInputs({
       live: String(settings.initialBalanceByMode.live),
       backtest: String(settings.initialBalanceByMode.backtest),
       forward: String(settings.initialBalanceByMode.forward),
+      prop: String(settings.initialBalanceByMode.prop),
     });
   }, [settings.initialBalanceByMode]);
 
@@ -113,16 +118,20 @@ export function TradeExcelSettingsSheet({
     const parsedLive = parseBalance(balanceInputs.live);
     const parsedBacktest = parseBalance(balanceInputs.backtest);
     const parsedForward = parseBalance(balanceInputs.forward);
+    const parsedProp = parseBalance(balanceInputs.prop);
     if (
       balanceInputs.live.trim() === '' ||
       balanceInputs.backtest.trim() === '' ||
       balanceInputs.forward.trim() === '' ||
+      balanceInputs.prop.trim() === '' ||
       !Number.isFinite(parsedLive) ||
       parsedLive < 0 ||
       !Number.isFinite(parsedBacktest) ||
       parsedBacktest < 0 ||
       !Number.isFinite(parsedForward) ||
-      parsedForward < 0
+      parsedForward < 0 ||
+      !Number.isFinite(parsedProp) ||
+      parsedProp < 0
     ) {
       setBalanceError(t.settingsBalanceError);
       return;
@@ -133,6 +142,7 @@ export function TradeExcelSettingsSheet({
         live: parsedLive,
         backtest: parsedBacktest,
         forward: parsedForward,
+        prop: parsedProp,
       },
     });
     setSavedFlag(true);
@@ -175,12 +185,13 @@ export function TradeExcelSettingsSheet({
           </div>
 
           <form onSubmit={handleSaveBalance} className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               {(
                 [
                   { id: 'live', label: t.modeLive, icon: Table2 },
                   { id: 'backtest', label: t.modeBacktest, icon: FlaskConical },
                   { id: 'forward', label: t.modeForward, icon: PlayCircle },
+                  { id: 'prop', label: t.modeProp, icon: Award },
                 ] as const
               ).map((sec) => {
                 const Icon = sec.icon;
@@ -210,9 +221,8 @@ export function TradeExcelSettingsSheet({
                     </label>
                     <input
                       id={`balance-input-${sec.id}`}
-                      type="number"
-                      step="any"
-                      min="0"
+                      type="text"
+                      inputMode="decimal"
                       dir="ltr"
                       value={balanceInputs[sec.id]}
                       onChange={(e) =>
@@ -273,6 +283,7 @@ export function TradeExcelSettingsSheet({
                   { id: 'live', label: t.modeLive },
                   { id: 'backtest', label: t.modeBacktest },
                   { id: 'forward', label: t.modeForward },
+                  { id: 'prop', label: t.modeProp },
                 ] as const
               ).map((sec) => (
                 <button
@@ -322,7 +333,9 @@ export function TradeExcelSettingsSheet({
                     ? 'trade-excel.xlsx'
                     : excelMode === 'backtest'
                       ? 'backtest-trades.xlsx'
-                      : 'forward-test-trades.xlsx';
+                      : excelMode === 'forward'
+                        ? 'forward-test-trades.xlsx'
+                        : 'prop-trades.xlsx';
                 void exportCryptoTradesToXlsx(
                   rows,
                   name,
@@ -345,7 +358,9 @@ export function TradeExcelSettingsSheet({
                     ? 'trade-excel.csv'
                     : excelMode === 'backtest'
                       ? 'backtest-trades.csv'
-                      : 'forward-test-trades.csv';
+                      : excelMode === 'forward'
+                        ? 'forward-test-trades.csv'
+                        : 'prop-trades.csv';
                 exportCryptoTradesToCsv(
                   rows,
                   name,

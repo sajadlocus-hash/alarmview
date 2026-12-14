@@ -563,6 +563,7 @@ export async function verifyTelegramBotToken(
     const res = await fetch(`https://api.telegram.org/bot${trimmed}/getMe`, {
       method: 'GET',
       headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(10_000),
     });
     const data = (await res.json()) as {
       ok: boolean;
@@ -1210,12 +1211,16 @@ export async function sendTelegramMessage(
   overrideChatId?: string,
   replyMarkup?: Record<string, unknown>,
   lang?: AppLanguage,
+  options?: { allowChannelMirror?: boolean },
 ): Promise<{
   ok: boolean;
   detail: string;
 }> {
   const token = getActiveToken();
-  const chatId = (overrideChatId ?? '').trim() || getActiveChatId();
+  const hasExplicitOverride = overrideChatId !== undefined;
+  const chatId = hasExplicitOverride
+    ? (overrideChatId ?? '').trim()
+    : getActiveChatId();
   const effectiveLang = lang ?? getPreferences(chatId || undefined).language;
   const isEn = effectiveLang === 'en';
 
@@ -1223,8 +1228,12 @@ export async function sendTelegramMessage(
     return {
       ok: false,
       detail: isEn
-        ? 'Telegram bot is not configured yet (Bot Token or Chat ID is missing).'
-        : 'ربات تلگرام هنوز تنظیم نشده است (Bot Token یا Chat ID خالی است).',
+        ? hasExplicitOverride
+          ? 'No Telegram account is linked to this workspace.'
+          : 'Telegram bot is not configured yet (Bot Token or Chat ID is missing).'
+        : hasExplicitOverride
+          ? 'حساب تلگرامی به این فضای کاری متصل نیست.'
+          : 'ربات تلگرام هنوز تنظیم نشده است (Bot Token یا Chat ID خالی است).',
     };
   }
 
@@ -1246,10 +1255,14 @@ export async function sendTelegramMessage(
 
     const resultObj = data.result as { message_id?: number } | undefined;
 
-    // Optional real-time mirror to dynamic alertChannelId from admin-config.json
+    // Mirror to public channel only when explicitly requested for the primary owner feed
     const liveCfg = getAdminConfig();
     const channelId = liveCfg.apiKeys.alertChannelId;
+    const ownerChatId = getActiveChatId();
     if (
+      options?.allowChannelMirror === true &&
+      ownerChatId &&
+      chatId === ownerChatId &&
       liveCfg.botSettings.broadcastAlertsToChannel &&
       channelId &&
       channelId !== chatId
@@ -1299,13 +1312,54 @@ function clampTelegramHtmlCaption(html: string, maxLen = 1024): string {
   return html.slice(0, maxLen).replace(/<[^>]*$/, '');
 }
 
+function detectTelegramPhotoFormat(
+  buffer: Buffer,
+  overrideMimeType?: string,
+  overrideFileName?: string,
+): { mimeType: string; fileName: string } {
+  if (overrideMimeType && overrideFileName) {
+    return { mimeType: overrideMimeType, fileName: overrideFileName };
+  }
+  // JPEG magic bytes: FF D8 FF
+  if (
+    buffer.length >= 3 &&
+    buffer[0] === 0xff &&
+    buffer[1] === 0xd8 &&
+    buffer[2] === 0xff
+  ) {
+    return {
+      mimeType: overrideMimeType || 'image/jpeg',
+      fileName: overrideFileName || 'photo.jpg',
+    };
+  }
+  // PNG magic bytes: 89 50 4E 47
+  if (
+    buffer.length >= 4 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47
+  ) {
+    return {
+      mimeType: overrideMimeType || 'image/png',
+      fileName: overrideFileName || 'chart.png',
+    };
+  }
+  return {
+    mimeType: overrideMimeType || 'image/jpeg',
+    fileName: overrideFileName || 'photo.jpg',
+  };
+}
+
 async function postTelegramPhotoOnce(
   token: string,
   targetChatId: string,
-  pngBuffer: Buffer,
+  imageBuffer: Buffer,
   caption: string,
   replyMarkup?: Record<string, unknown>,
-  timeoutMs = 15_000,
+  timeoutMs = 25_000,
+  mimeType?: string,
+  fileName?: string,
 ): Promise<{
   ok: boolean;
   status: number;
@@ -1319,8 +1373,9 @@ async function postTelegramPhotoOnce(
   if (replyMarkup) {
     form.append('reply_markup', JSON.stringify(replyMarkup));
   }
-  const blob = new Blob([new Uint8Array(pngBuffer)], { type: 'image/png' });
-  form.append('photo', blob, 'chart.png');
+  const fmt = detectTelegramPhotoFormat(imageBuffer, mimeType, fileName);
+  const blob = new Blob([new Uint8Array(imageBuffer)], { type: fmt.mimeType });
+  form.append('photo', blob, fmt.fileName);
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -1347,17 +1402,23 @@ async function postTelegramPhotoOnce(
 }
 
 export async function sendTelegramPhoto(
-  pngBuffer: Buffer,
+  imageBuffer: Buffer,
   captionHtml: string,
   overrideChatId?: string,
   replyMarkup?: Record<string, unknown>,
   lang?: AppLanguage,
+  mimeType?: string,
+  fileName?: string,
+  options?: { allowChannelMirror?: boolean },
 ): Promise<{
   ok: boolean;
   detail: string;
 }> {
   const token = getActiveToken();
-  const chatId = (overrideChatId ?? '').trim() || getActiveChatId();
+  const hasExplicitOverride = overrideChatId !== undefined;
+  const chatId = hasExplicitOverride
+    ? (overrideChatId ?? '').trim()
+    : getActiveChatId();
   const effectiveLang = lang ?? getPreferences(chatId || undefined).language;
   const isEn = effectiveLang === 'en';
 
@@ -1365,8 +1426,12 @@ export async function sendTelegramPhoto(
     return {
       ok: false,
       detail: isEn
-        ? 'Telegram bot is not configured yet (Bot Token or Chat ID is missing).'
-        : 'ربات تلگرام هنوز تنظیم نشده است (Bot Token یا Chat ID خالی است).',
+        ? hasExplicitOverride
+          ? 'No Telegram account is linked to this workspace.'
+          : 'Telegram bot is not configured yet (Bot Token or Chat ID is missing).'
+        : hasExplicitOverride
+          ? 'حساب تلگرامی به این فضای کاری متصل نیست.'
+          : 'ربات تلگرام هنوز تنظیم نشده است (Bot Token یا Chat ID خالی است).',
     };
   }
 
@@ -1375,10 +1440,12 @@ export async function sendTelegramPhoto(
     const data = await postTelegramPhotoOnce(
       token,
       chatId,
-      pngBuffer,
+      imageBuffer,
       clampedCaption,
       replyMarkup,
-      15_000,
+      25_000,
+      mimeType,
+      fileName,
     );
 
     if (!data.ok) {
@@ -1394,7 +1461,11 @@ export async function sendTelegramPhoto(
 
     const liveCfg = getAdminConfig();
     const channelId = liveCfg.apiKeys.alertChannelId;
+    const ownerChatId = getActiveChatId();
     if (
+      options?.allowChannelMirror === true &&
+      ownerChatId &&
+      chatId === ownerChatId &&
       liveCfg.botSettings.broadcastAlertsToChannel &&
       channelId &&
       channelId !== chatId
@@ -1402,10 +1473,12 @@ export async function sendTelegramPhoto(
       void postTelegramPhotoOnce(
         token,
         channelId,
-        pngBuffer,
+        imageBuffer,
         clampedCaption,
         undefined,
-        15_000,
+        25_000,
+        mimeType,
+        fileName,
       ).catch(() => {});
     }
 
@@ -1425,6 +1498,104 @@ export async function sendTelegramPhoto(
             ? 'Network error sending chart photo'
             : 'خطای شبکه در ارسال تصویر',
     };
+  }
+}
+
+export async function sendTelegramDocument(
+  fileBuffer: Buffer,
+  fileName: string,
+  mimeType: string,
+  captionHtml: string,
+  overrideChatId?: string,
+  replyMarkup?: Record<string, unknown>,
+  lang?: AppLanguage,
+): Promise<{
+  ok: boolean;
+  detail: string;
+}> {
+  const token = getActiveToken();
+  const hasExplicitOverride = overrideChatId !== undefined;
+  const chatId = hasExplicitOverride
+    ? (overrideChatId ?? '').trim()
+    : getActiveChatId();
+  const effectiveLang = lang ?? getPreferences(chatId || undefined).language;
+  const isEn = effectiveLang === 'en';
+
+  if (!token || !chatId) {
+    return {
+      ok: false,
+      detail: isEn
+        ? hasExplicitOverride
+          ? 'No Telegram account is linked to this workspace.'
+          : 'Telegram bot is not configured yet (Bot Token or Chat ID is missing).'
+        : hasExplicitOverride
+          ? 'حساب تلگرامی به این فضای کاری متصل نیست.'
+          : 'ربات تلگرام هنوز تنظیم نشده است (Bot Token یا Chat ID خالی است).',
+    };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30_000);
+  try {
+    const form = new FormData();
+    form.append('chat_id', chatId);
+    const clampedCaption = clampTelegramHtmlCaption(captionHtml, 1024);
+    if (clampedCaption) {
+      form.append('caption', clampedCaption);
+      form.append('parse_mode', 'HTML');
+    }
+    if (replyMarkup) {
+      form.append('reply_markup', JSON.stringify(replyMarkup));
+    }
+    const safeName = (fileName || 'trade-excel.xlsx')
+      .replace(/[^\w.\-()+ ]+/g, '_')
+      .slice(0, 120);
+    const blob = new Blob([new Uint8Array(fileBuffer)], {
+      type:
+        mimeType ||
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    form.append('document', blob, safeName || 'trade-excel.xlsx');
+
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, {
+      method: 'POST',
+      body: form,
+      signal: controller.signal,
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      description?: string;
+      result?: { message_id?: number };
+    };
+    if (!res.ok || !data.ok) {
+      return {
+        ok: false,
+        detail:
+          data.description ||
+          (isEn
+            ? `Failed to send document (HTTP ${res.status})`
+            : `خطای ارسال فایل اکسل (${res.status})`),
+      };
+    }
+
+    return {
+      ok: true,
+      detail: isEn
+        ? `Excel file sent (Message #${data.result?.message_id ?? 'OK'})`
+        : `فایل اکسل ارسال شد (Message #${data.result?.message_id ?? 'OK'})`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      detail:
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Network error sending document'
+            : 'خطای شبکه در ارسال فایل',
+    };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -1472,7 +1643,7 @@ function formatTelegramDeliveryError(
 export async function sendTelegramScenarioPackage(opts: {
   htmlText: string;
   targetChatId: string;
-  images?: Array<{ dataUrl: string; planKey?: 'A' | 'B' | 'C'; caption?: string }>;
+  images?: Array<{ dataUrl: string; planKey?: string; caption?: string }>;
   lang?: AppLanguage;
   isChannel?: boolean;
 }): Promise<{ ok: boolean; detail: string }> {
@@ -1659,6 +1830,7 @@ export async function sendTelegramScenarioPackage(opts: {
       await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
         method: 'POST',
         body: singleForm,
+        signal: AbortSignal.timeout(15_000),
       }).catch(() => {});
     }
 

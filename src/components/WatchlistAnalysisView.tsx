@@ -37,6 +37,7 @@ import type {
 } from '../../shared/types';
 import { formatPrice, getPricePrecision } from '../lib/format';
 import { getTranslations } from '../lib/i18n';
+import { buildScopedStorageKey } from '../lib/scopedStorage';
 import CoinBadge from './CoinBadge';
 import WatchlistAnalysisChart from './WatchlistAnalysisChart';
 
@@ -208,9 +209,18 @@ function WatchlistAnalysisView({
   const [chartInterval, setChartInterval] = useState<ChartInterval>('4h');
 
   // Resizable & Collapsible right Watchlist Panel state (TradingView split divider)
+  const panelWidthStorageKey = buildScopedStorageKey(
+    PANEL_WIDTH_KEY,
+    userScopeKey,
+  );
+  const panelCollapsedStorageKey = buildScopedStorageKey(
+    PANEL_COLLAPSED_KEY,
+    userScopeKey,
+  );
+
   const [watchlistWidth, setWatchlistWidth] = useState<number>(() => {
     try {
-      const stored = Number(window.localStorage.getItem(PANEL_WIDTH_KEY));
+      const stored = Number(window.localStorage.getItem(panelWidthStorageKey));
       if (
         Number.isFinite(stored) &&
         stored >= MIN_PANEL_WIDTH &&
@@ -225,7 +235,7 @@ function WatchlistAnalysisView({
   });
   const [watchlistCollapsed, setWatchlistCollapsed] = useState<boolean>(() => {
     try {
-      return window.localStorage.getItem(PANEL_COLLAPSED_KEY) === '1';
+      return window.localStorage.getItem(panelCollapsedStorageKey) === '1';
     } catch {
       return false;
     }
@@ -248,13 +258,13 @@ function WatchlistAnalysisView({
   useEffect(() => {
     try {
       window.localStorage.setItem(
-        PANEL_COLLAPSED_KEY,
+        panelCollapsedStorageKey,
         watchlistCollapsed ? '1' : '0',
       );
     } catch {
       // Ignore
     }
-  }, [watchlistCollapsed]);
+  }, [panelCollapsedStorageKey, watchlistCollapsed]);
 
   const handleStartResize = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -285,7 +295,7 @@ function WatchlistAnalysisView({
       setIsResizing(false);
       try {
         window.localStorage.setItem(
-          PANEL_WIDTH_KEY,
+          panelWidthStorageKey,
           String(latestWidthRef.current),
         );
       } catch {
@@ -300,7 +310,7 @@ function WatchlistAnalysisView({
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
     };
-  }, [isResizing]);
+  }, [isResizing, panelWidthStorageKey]);
 
   // Watchlist panel controls
   const [addingOpen, setAddingOpen] = useState(false);
@@ -563,7 +573,7 @@ function WatchlistAnalysisView({
             setWatchlistWidth(DEFAULT_PANEL_WIDTH);
             try {
               window.localStorage.setItem(
-                PANEL_WIDTH_KEY,
+                panelWidthStorageKey,
                 String(DEFAULT_PANEL_WIDTH),
               );
             } catch {

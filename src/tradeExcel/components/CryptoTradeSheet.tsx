@@ -1,5 +1,6 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { lazyWithRetry } from '../../lib/lazyWithRetry';
+import { buildScopedStorageKey } from '../../lib/scopedStorage';
 import {
   ArrowDownRight,
   ArrowUpDown,
@@ -15,6 +16,7 @@ import {
   PlayCircle,
   Plus,
   RotateCcw,
+  Share2,
   Table2,
   Trash2,
   X,
@@ -47,6 +49,7 @@ import {
   computeCryptoPositionSize,
   computeCryptoRealizedPnl,
   computeCryptoRR,
+  getEffectiveCryptoStatus,
 } from '../utils/cryptoCalcShared';
 import {
   formatDecimal,
@@ -56,15 +59,11 @@ import {
 import { AppLang, CRYPTO_LABELS } from '../utils/cryptoI18n';
 import { isInsideTelegramMiniApp } from '../utils/telegramWebApp';
 import { CryptoTradeCardsView } from './CryptoTradeCardsView';
+import { NewCryptoPositionModal } from './NewCryptoPositionModal';
 
 const CryptoImageViewerModal = lazyWithRetry(() =>
   import('./CryptoImageViewerModal').then((m) => ({
     default: m.CryptoImageViewerModal,
-  }))
-);
-const NewCryptoPositionModal = lazyWithRetry(() =>
-  import('./NewCryptoPositionModal').then((m) => ({
-    default: m.NewCryptoPositionModal,
   }))
 );
 const TradePnlCardModal = lazyWithRetry(() =>
@@ -93,6 +92,12 @@ interface CryptoTradeSheetProps {
     coin?: string;
     mode?: string;
   }) => Promise<{ ok: boolean; error?: string; detail?: string }>;
+  onOpenShareRows?: (
+    subset: CryptoTradeRow[],
+    scope: 'filtered' | 'selected',
+    filteredRows?: CryptoTradeRow[]
+  ) => void;
+  userScopeKey?: string;
   lang: AppLang;
 }
 
@@ -219,6 +224,8 @@ export function CryptoTradeSheet({
   onResetSample,
   onOpenCoinChart,
   onShareTelegramPhoto,
+  onOpenShareRows,
+  userScopeKey,
   lang,
 }: CryptoTradeSheetProps) {
   const t = CRYPTO_LABELS[lang];
@@ -243,9 +250,14 @@ export function CryptoTradeSheet({
     }));
   }, [checklistItems, lang]);
 
+  const scopedViewModeKey = useMemo(
+    () => buildScopedStorageKey('excel_trade_view_mode_v1', userScopeKey),
+    [userScopeKey]
+  );
+
   const [viewMode, setViewMode] = useState<'table' | 'cards'>(() => {
     try {
-      const saved = localStorage.getItem('excel_trade_view_mode_v1');
+      const saved = localStorage.getItem(scopedViewModeKey);
       if (saved === 'cards' || saved === 'table') return saved;
       if (isInsideTelegramMiniApp() || (typeof window !== 'undefined' && window.innerWidth < 768)) {
         return 'cards';
@@ -258,7 +270,7 @@ export function CryptoTradeSheet({
   const handleChangeViewMode = (mode: 'table' | 'cards') => {
     setViewMode(mode);
     try {
-      localStorage.setItem('excel_trade_view_mode_v1', mode);
+      localStorage.setItem(scopedViewModeKey, mode);
     } catch {
       // Ignore storage quota errors
     }
@@ -304,6 +316,14 @@ export function CryptoTradeSheet({
 
   useEffect(() => () => clearHoverCloseTimer(), []);
 
+  useEffect(() => {
+    const preloadTimer = window.setTimeout(() => {
+      void import('./CryptoImageViewerModal');
+      void import('./TradePnlCardModal');
+    }, 1200);
+    return () => window.clearTimeout(preloadTimer);
+  }, []);
+
   const openHoverPreview = (
     rowId: string,
     el: HTMLElement
@@ -342,6 +362,7 @@ export function CryptoTradeSheet({
         rr: number | null;
         pnl: number | null;
         rawPnl: number | null;
+        effectiveStatus: 'Open' | 'Win' | 'Loss' | 'BE';
       }
     >();
     for (const r of rows) {
@@ -355,6 +376,7 @@ export function CryptoTradeSheet({
         rr: computeCryptoRR(r),
         pnl,
         rawPnl,
+        effectiveStatus: getEffectiveCryptoStatus(r, pnl),
       });
     }
     return map;
@@ -363,7 +385,12 @@ export function CryptoTradeSheet({
   const filteredRows = useMemo(() => {
     const list = rows.filter((row) => {
       if (sideFilter !== 'ALL' && row.side !== sideFilter) return false;
-      if (statusFilter !== 'ALL' && (row.status || 'Open') !== statusFilter) return false;
+      if (
+        statusFilter !== 'ALL' &&
+        (rowMetricsMap.get(row.id)?.effectiveStatus ?? 'Open') !== statusFilter
+      ) {
+        return false;
+      }
       return true;
     });
 
@@ -407,7 +434,11 @@ export function CryptoTradeSheet({
 
     for (const r of filteredRows) {
       totalMargin += r.margin ?? 0;
-      totalFees += r.fee ?? 0;
+      const partialSliceFees = (r.partialCloses ?? []).reduce(
+        (acc, p) => acc + (p.fee && Number.isFinite(p.fee) ? p.fee : 0),
+        0,
+      );
+      totalFees += (r.fee ?? 0) + partialSliceFees;
       const m = rowMetricsMap.get(r.id);
       const pStats = m?.partialStats ?? computeCryptoPartialStats(r);
       const rr = m?.rr ?? null;
@@ -416,7 +447,8 @@ export function CryptoTradeSheet({
         rrCount += 1;
       }
       const pnl = m?.pnl ?? null;
-      const isOpen = r.status === 'Open' || (r.status === '' && pnl === null);
+      const effectiveStatus = m?.effectiveStatus ?? getEffectiveCryptoStatus(r, pnl);
+      const isOpen = effectiveStatus === 'Open';
       if (isOpen) {
         openCount += 1;
         totalRemainingSize += pStats.remainingSize ?? 0;
@@ -429,9 +461,9 @@ export function CryptoTradeSheet({
         if (pnl !== null) {
           if (pnl > 0.0001) wins += 1;
           else if (pnl < -0.0001) losses += 1;
-        } else if (r.status === 'Win') {
+        } else if (effectiveStatus === 'Win') {
           wins += 1;
-        } else if (r.status === 'Loss') {
+        } else if (effectiveStatus === 'Loss') {
           losses += 1;
         }
       }
@@ -513,6 +545,7 @@ export function CryptoTradeSheet({
       const normalized = s
         .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
         .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+        .replace(/[\u2212\u2013\u2014]/g, '-')
         .replace(/[٫,٬]/g, (ch) => (ch === '٫' ? '.' : ''))
         .replace(/[$,x%\s]/gi, '');
       if (!normalized) return null;
@@ -557,28 +590,28 @@ export function CryptoTradeSheet({
         if (n !== null && n >= 0) onUpdateRow(rowId, { touches: Math.round(n) });
       }
     } else if (key === 'entryPrice') {
-      if (trimmed === '') onUpdateRow(rowId, { entryPrice: null });
+      if (trimmed === '') onUpdateRow(rowId, { entryPrice: null, manualPnl: null });
       else {
         const n = toNum(trimmed);
-        if (n !== null && n > 0) onUpdateRow(rowId, { entryPrice: n });
+        if (n !== null && n > 0) onUpdateRow(rowId, { entryPrice: n, manualPnl: null });
       }
     } else if (key === 'margin') {
-      if (trimmed === '') onUpdateRow(rowId, { margin: null });
+      if (trimmed === '') onUpdateRow(rowId, { margin: null, manualPnl: null });
       else {
         const n = toNum(trimmed);
-        if (n !== null && n >= 0) onUpdateRow(rowId, { margin: n });
+        if (n !== null && n >= 0) onUpdateRow(rowId, { margin: n, manualPnl: null });
       }
     } else if (key === 'leverage') {
-      if (trimmed === '') onUpdateRow(rowId, { leverage: null });
+      if (trimmed === '') onUpdateRow(rowId, { leverage: null, manualPnl: null });
       else {
         const n = toNum(trimmed);
-        if (n !== null && n > 0) onUpdateRow(rowId, { leverage: n });
+        if (n !== null && n > 0) onUpdateRow(rowId, { leverage: n, manualPnl: null });
       }
     } else if (key === 'fee') {
-      if (trimmed === '') onUpdateRow(rowId, { fee: null });
+      if (trimmed === '') onUpdateRow(rowId, { fee: null, manualPnl: null });
       else {
         const n = toNum(trimmed);
-        if (n !== null && n >= 0) onUpdateRow(rowId, { fee: n });
+        if (n !== null && n >= 0) onUpdateRow(rowId, { fee: n, manualPnl: null });
       }
     } else if (key === 'stopLoss') {
       if (trimmed === '') onUpdateRow(rowId, { stopLoss: null });
@@ -593,20 +626,20 @@ export function CryptoTradeSheet({
         if (n !== null && n >= 0) onUpdateRow(rowId, { takeProfit: n });
       }
     } else if (key === 'exitPrice') {
-      if (trimmed === '') onUpdateRow(rowId, { exitPrice: null });
+      if (trimmed === '') onUpdateRow(rowId, { exitPrice: null, manualPnl: null });
       else {
         const n = toNum(trimmed);
-        if (n !== null && n >= 0) onUpdateRow(rowId, { exitPrice: n });
+        if (n !== null && n >= 0) onUpdateRow(rowId, { exitPrice: n, manualPnl: null });
       }
     } else if (key === 'partialPct') {
       const existing = rows.find((r) => r.id === rowId);
       if (trimmed === '') {
-        onUpdateRow(rowId, { partialCloses: [] });
+        onUpdateRow(rowId, { partialCloses: [], manualPnl: null });
       } else {
         const n = toNum(trimmed);
         if (n !== null && n >= 0 && n <= 100) {
           if (n === 0) {
-            onUpdateRow(rowId, { partialCloses: [] });
+            onUpdateRow(rowId, { partialCloses: [], manualPnl: null });
           } else if (!existing?.partialCloses || existing.partialCloses.length <= 1) {
             const first = existing?.partialCloses?.[0];
             onUpdateRow(rowId, {
@@ -619,6 +652,7 @@ export function CryptoTradeSheet({
                   note: first?.note,
                 },
               ],
+              manualPnl: null,
             });
           }
         }
@@ -657,6 +691,7 @@ export function CryptoTradeSheet({
       setEditingCell(null);
       onUpdateRow(row.id, {
         side: row.side === 'Long' ? 'Short' : 'Long',
+        manualPnl: null,
       });
       return;
     }
@@ -716,16 +751,20 @@ export function CryptoTradeSheet({
     const cIdx = columns.findIndex((c) => c.key === activeCell.colKey);
     if (rIdx === -1 || cIdx === -1) return;
 
+    const isRtl = lang === 'fa';
+    const nextColKey = isRtl ? 'ArrowLeft' : 'ArrowRight';
+    const prevColKey = isRtl ? 'ArrowRight' : 'ArrowLeft';
+
     if (e.key === 'ArrowDown' && rIdx < filteredRows.length - 1) {
       e.preventDefault();
       setActiveCell({ rowId: filteredRows[rIdx + 1].id, colKey: activeCell.colKey });
     } else if (e.key === 'ArrowUp' && rIdx > 0) {
       e.preventDefault();
       setActiveCell({ rowId: filteredRows[rIdx - 1].id, colKey: activeCell.colKey });
-    } else if (e.key === 'ArrowRight' && cIdx < columns.length - 1) {
+    } else if (e.key === nextColKey && cIdx < columns.length - 1) {
       e.preventDefault();
       setActiveCell({ rowId: activeCell.rowId, colKey: columns[cIdx + 1].key });
-    } else if (e.key === 'ArrowLeft' && cIdx > 0) {
+    } else if (e.key === prevColKey && cIdx > 0) {
       e.preventDefault();
       setActiveCell({ rowId: activeCell.rowId, colKey: columns[cIdx - 1].key });
     } else if (e.key === 'Enter' || e.key === 'F2') {
@@ -741,14 +780,15 @@ export function CryptoTradeSheet({
       dir={lang === 'fa' ? 'rtl' : 'ltr'}
       className="flex-1 flex flex-col min-h-0 bg-[#F8FAFC] dark:bg-[#000000] text-slate-900 dark:text-slate-100"
     >
-      {/* 3-Section Workbook Switcher: Trade Excel / Backtest / Forward Test */}
+      {/* 4-Section Workbook Switcher: Trade Excel / Backtest / Forward Test / Prop */}
       <div className="bg-[#F8FAFC] dark:bg-[#000000] px-3 md:px-6 pb-2 pt-0.5 shrink-0 flex justify-center">
-        <div className="w-full max-w-2xl grid grid-cols-3 p-1 rounded-full bg-white/95 dark:bg-[#141418] border border-slate-200/90 dark:border-white/[0.08] shadow-xs">
+        <div className="w-full max-w-3xl grid grid-cols-2 sm:grid-cols-4 gap-0.5 p-1 rounded-2xl sm:rounded-full bg-white/95 dark:bg-[#141418] border border-slate-200/90 dark:border-white/[0.08] shadow-xs">
           {(
             [
               { id: 'live', label: t.modeLive, icon: Table2 },
               { id: 'backtest', label: t.modeBacktest, icon: FlaskConical },
               { id: 'forward', label: t.modeForward, icon: PlayCircle },
+              { id: 'prop', label: t.modeProp, icon: Award },
             ] as const
           ).map((sec) => {
             const Icon = sec.icon;
@@ -758,7 +798,7 @@ export function CryptoTradeSheet({
                 key={sec.id}
                 type="button"
                 onClick={() => onChangeMode(sec.id)}
-                className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs rounded-xl sm:rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   isActive
                     ? 'bg-slate-900 dark:bg-[#23232B] text-[#EBD090] dark:text-[#E6C884] font-semibold'
                     : 'text-slate-600 dark:text-[#8E8E93] hover:text-slate-900 dark:hover:text-zinc-200 hover:bg-slate-100/70 dark:hover:bg-white/[0.04]'
@@ -791,7 +831,9 @@ export function CryptoTradeSheet({
                 ? t.modeLive
                 : excelMode === 'backtest'
                   ? t.modeBacktest
-                  : t.modeForward}
+                  : excelMode === 'forward'
+                    ? t.modeForward
+                    : t.modeProp}
             </h1>
             <div className="hidden sm:flex items-center gap-2 text-xs text-slate-500 dark:text-zinc-400">
               <span>
@@ -944,6 +986,22 @@ export function CryptoTradeSheet({
 
             {selectedArray.length > 0 && (
               <>
+                {onOpenShareRows && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const chosen = rows.filter((r) => selectedIds.has(r.id));
+                      onOpenShareRows(chosen, 'selected', filteredRows);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-800 dark:text-[#E6C884] bg-amber-500/12 border border-amber-500/30 hover:bg-amber-500/20 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>
+                      {t.shareSelectedBtn} ({selectedArray.length})
+                    </span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => {
@@ -974,6 +1032,24 @@ export function CryptoTradeSheet({
                 </button>
               </>
             )}
+
+            {selectedArray.length === 0 &&
+              onOpenShareRows &&
+              filteredRows.length > 0 &&
+              filteredRows.length !== rows.length && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenShareRows(filteredRows, 'filtered', filteredRows)
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-amber-800 dark:text-[#E6C884] bg-amber-500/12 border border-amber-500/30 hover:bg-amber-500/20 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>
+                    {t.shareFilteredBtn} ({filteredRows.length})
+                  </span>
+                </button>
+              )}
 
             {/* Table / Cards Segmented Capsule Switcher */}
             <div
@@ -1064,6 +1140,12 @@ export function CryptoTradeSheet({
           onOpenEdit={handleOpenEditModal}
           onOpenViewer={(rowId) => setViewerRowId(rowId)}
           onOpenPnlCard={(targetRow) => setPnlCardRowId(targetRow.id)}
+          onShareRow={
+            onOpenShareRows
+              ? (targetRow) =>
+                  onOpenShareRows([targetRow], 'selected', filteredRows)
+              : undefined
+          }
           onDuplicateRow={(id) => onDuplicateRows([id])}
           onDeleteRow={(id) => {
             onDeleteRows([id]);
@@ -1900,6 +1982,10 @@ export function CryptoTradeSheet({
                         const n = row[col.key];
                         content = n !== null ? String(n).padStart(2, '0') : '—';
                         cls = n !== null ? 'text-slate-600 dark:text-slate-300' : 'text-slate-500';
+                      } else if (col.key === 'year' || col.key === 'touches') {
+                        const n = row[col.key];
+                        content = n !== null ? String(n) : '—';
+                        cls = n !== null ? 'text-slate-600 dark:text-slate-300' : 'text-slate-500';
                       } else if (col.key === 'partialPct') {
                         content =
                           partialStats.closedPct > 0
@@ -2042,11 +2128,9 @@ export function CryptoTradeSheet({
       {hoverPreview && (() => {
         const hoveredRow = rows.find((r) => r.id === hoverPreview.rowId);
         if (!hoveredRow) return null;
-        const filteredIdx = filteredRows.findIndex((r) => r.id === hoveredRow.id);
-        const hoveredIdx =
-          filteredIdx >= 0
-            ? filteredIdx
-            : rows.findIndex((r) => r.id === hoveredRow.id);
+        const posNum =
+          rowNumberMap.get(hoveredRow.id) ??
+          rows.findIndex((r) => r.id === hoveredRow.id) + 1;
         const imgs = hoveredRow.images ?? [];
         const noteText = hoveredRow.notes?.trim() ?? '';
 
@@ -2059,7 +2143,7 @@ export function CryptoTradeSheet({
           >
             <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-[#24242A] pb-2 text-xs">
               <div className="flex items-center gap-2 font-mono-num font-semibold text-slate-900 dark:text-slate-100">
-                <span>#{hoveredIdx + 1}</span>
+                <span>#{posNum}</span>
                 <span>{hoveredRow.coin || '—'}</span>
                 {hoveredRow.side && (
                   <span

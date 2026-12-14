@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   ArrowDownRight,
   ArrowUpRight,
+  Award,
   Coins,
   FlaskConical,
   PlayCircle,
@@ -301,18 +302,20 @@ export function AnalyticsSheet({
       live: { id: 'live', label: t.modeLive, icon: Table2 },
       backtest: { id: 'backtest', label: t.modeBacktest, icon: FlaskConical },
       forward: { id: 'forward', label: t.modeForward, icon: PlayCircle },
+      prop: { id: 'prop', label: t.modeProp, icon: Award },
     };
     return map[excelMode];
   }, [excelMode, t]);
 
   const modeTabs = (
     <div className="bg-[#F8FAFC] dark:bg-[#000000] px-3 md:px-6 pb-2 pt-0.5 shrink-0 flex justify-center">
-      <div className="w-full max-w-2xl grid grid-cols-3 p-1 rounded-full bg-white/95 dark:bg-[#141418] border border-slate-200/90 dark:border-white/[0.08] shadow-xs">
+      <div className="w-full max-w-3xl grid grid-cols-2 sm:grid-cols-4 gap-0.5 p-1 rounded-2xl sm:rounded-full bg-white/95 dark:bg-[#141418] border border-slate-200/90 dark:border-white/[0.08] shadow-xs">
         {(
           [
             { id: 'live', label: t.modeLive, icon: Table2 },
             { id: 'backtest', label: t.modeBacktest, icon: FlaskConical },
             { id: 'forward', label: t.modeForward, icon: PlayCircle },
+            { id: 'prop', label: t.modeProp, icon: Award },
           ] as const
         ).map((sec) => {
           const Icon = sec.icon;
@@ -322,7 +325,7 @@ export function AnalyticsSheet({
               key={sec.id}
               type="button"
               onClick={() => onChangeMode(sec.id)}
-              className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs rounded-xl sm:rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 isActive
                   ? 'bg-slate-900 dark:bg-[#23232B] text-[#EBD090] dark:text-[#E6C884] font-semibold'
                   : 'text-slate-600 dark:text-[#8E8E93] hover:text-slate-900 dark:hover:text-zinc-200 hover:bg-slate-100/70 dark:hover:bg-white/[0.04]'

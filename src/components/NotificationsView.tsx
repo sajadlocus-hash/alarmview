@@ -124,6 +124,8 @@ const NotificationChartPreview = memo(function NotificationChartPreview({
 }: NotificationChartPreviewProps) {
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'missing'>('loading');
+  const authHeadersRef = useRef(authHeaders);
+  authHeadersRef.current = authHeaders;
 
   useEffect(() => {
     let active = true;
@@ -136,7 +138,7 @@ const NotificationChartPreview = memo(function NotificationChartPreview({
         const res = await fetch(
           `/api/notifications/${encodeURIComponent(logId)}/image`,
           {
-            headers: authHeaders(),
+            headers: authHeadersRef.current(),
             signal: controller.signal,
           },
         );
@@ -168,7 +170,7 @@ const NotificationChartPreview = memo(function NotificationChartPreview({
         URL.revokeObjectURL(createdUrl);
       }
     };
-  }, [authHeaders, logId]);
+  }, [logId]);
 
   if (status === 'missing') {
     return null;

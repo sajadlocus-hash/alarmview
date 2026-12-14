@@ -280,7 +280,7 @@ export function QuickVolumeFilter({
                         : 'border-slate-200/90 dark:border-white/[0.08] bg-slate-100/70 dark:bg-[#17171B] text-slate-600 dark:text-[#8E8E93] hover:text-slate-900 dark:hover:text-[#F4F4F5] font-medium'
                     }`}
                   >
-                    {preset.label}
+                    {preset.value === '' && isFa ? 'همه' : preset.label}
                   </button>
                 );
               })}
@@ -295,8 +295,12 @@ export function QuickVolumeFilter({
               </span>
               <span className="text-[10px] font-mono-tabular text-slate-500 dark:text-[#E6C884]">
                 {quoteCurrency === 'BTC' || trendFilter.pairScope === 'btc'
-                  ? 'BTC Pairs'
-                  : 'USD Pairs'}
+                  ? isFa
+                    ? 'جفت‌ارز BTC'
+                    : 'BTC Pairs'
+                  : isFa
+                    ? 'جفت‌ارز USD'
+                    : 'USD Pairs'}
               </span>
             </div>
 

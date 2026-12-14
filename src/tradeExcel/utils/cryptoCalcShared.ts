@@ -150,6 +150,26 @@ export function computeCryptoRealizedPnl(row: CryptoTradeRow): number | null {
   return null;
 }
 
+export function getEffectiveCryptoStatus(
+  row: CryptoTradeRow,
+  realizedPnl?: number | null
+): 'Open' | 'Win' | 'Loss' | 'BE' {
+  if (
+    row.status === 'Open' ||
+    row.status === 'Win' ||
+    row.status === 'Loss' ||
+    row.status === 'BE'
+  ) {
+    return row.status;
+  }
+  const pnl =
+    realizedPnl !== undefined ? realizedPnl : computeCryptoRealizedPnl(row);
+  if (pnl === null) return 'Open';
+  if (pnl > 0.0001) return 'Win';
+  if (pnl < -0.0001) return 'Loss';
+  return 'BE';
+}
+
 export function computeCryptoRR(row: CryptoTradeRow): number | null {
   if (
     row.entryPrice === null ||
@@ -302,7 +322,8 @@ export function computeCryptoAnalytics(
     }
 
     const pnl = computeCryptoRealizedPnl(row);
-    const isOpen = row.status === 'Open' || (row.status === '' && pnl === null);
+    const effectiveStatus = getEffectiveCryptoStatus(row, pnl);
+    const isOpen = effectiveStatus === 'Open';
     const symbol = row.coin?.trim() || `#${idx + 1}`;
 
     if (isOpen) {
@@ -520,22 +541,23 @@ export function extractPnlCardMetrics(
       ? `${String(row.hour).padStart(2, '0')}:${String(row.minute).padStart(2, '0')}`
       : '';
 
+  const effectiveStatus = getEffectiveCryptoStatus(row, pnl);
   const isPositive =
-    pnl !== null ? pnl >= 0 : row.status !== 'Loss';
+    pnl !== null ? pnl >= 0 : effectiveStatus !== 'Loss';
 
   const statusText = isFa
-    ? row.status === 'Win'
+    ? effectiveStatus === 'Win'
       ? 'سود'
-      : row.status === 'Loss'
+      : effectiveStatus === 'Loss'
         ? 'ضرر'
-        : row.status === 'BE'
+        : effectiveStatus === 'BE'
           ? 'سربه‌سر'
           : 'باز'
-    : row.status === 'Win'
+    : effectiveStatus === 'Win'
       ? 'WIN'
-      : row.status === 'Loss'
+      : effectiveStatus === 'Loss'
         ? 'LOSS'
-        : row.status === 'BE'
+        : effectiveStatus === 'BE'
           ? 'BREAKEVEN'
           : 'OPEN';
 
@@ -546,12 +568,16 @@ export function extractPnlCardMetrics(
         ? 'اکسل ترید'
         : excelMode === 'backtest'
           ? 'بک‌تست'
-          : 'فوروارد تست'
+          : excelMode === 'forward'
+            ? 'فوروارد تست'
+            : 'پراپ'
       : excelMode === 'live'
         ? 'TRADE EXCEL'
         : excelMode === 'backtest'
           ? 'BACKTEST'
-          : 'FORWARD TEST',
+          : excelMode === 'forward'
+            ? 'FORWARD TEST'
+            : 'PROP',
     sideLabel: `${sideText}${levStr}`,
     isShort,
     isPositive,

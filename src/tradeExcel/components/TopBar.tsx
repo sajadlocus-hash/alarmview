@@ -1,10 +1,11 @@
-import { Download, Maximize2, Minimize2, Send } from 'lucide-react';
+import { Download, Maximize2, Minimize2, Send, Share2 } from 'lucide-react';
 import { SheetTab } from '../types/trade';
 import { AppLang, CRYPTO_LABELS } from '../utils/cryptoI18n';
 
 interface TopBarProps {
   onSelectSheet: (sheet: SheetTab) => void;
   onExportXlsx: () => void;
+  onOpenShare?: () => void;
   onSendTelegram?: () => void;
   sendingTelegram?: boolean;
   isFullscreen: boolean;
@@ -15,6 +16,7 @@ interface TopBarProps {
 export function TopBar({
   onSelectSheet,
   onExportXlsx,
+  onOpenShare,
   onSendTelegram,
   sendingTelegram = false,
   isFullscreen,
@@ -64,6 +66,19 @@ export function TopBar({
             )}
             <span className="hidden md:inline">{fsLabel}</span>
           </button>
+
+          {onOpenShare && (
+            <button
+              type="button"
+              onClick={onOpenShare}
+              title={t.shareBtn}
+              aria-label={t.shareBtn}
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 md:px-3.5 py-1.5 text-xs font-semibold text-amber-800 dark:text-[#E6C884] bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/30 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-400"
+            >
+              <Share2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">{t.shareBtn}</span>
+            </button>
+          )}
 
           {onSendTelegram && (
             <button

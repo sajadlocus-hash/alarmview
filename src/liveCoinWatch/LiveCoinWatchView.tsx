@@ -339,29 +339,12 @@ export default function LiveCoinWatchView({
     }
   }, []);
 
-  const didInitAuthRef = useRef(false);
-
-  // Keep shared auth headers provider synchronized without render side-effects
+  // Keep shared auth headers provider synchronized; tab already remounts via key={userScopeKey} on identity changes
   useEffect(() => {
     if (authHeaders) {
       setLcwAuthHeadersProvider(authHeaders);
     }
     void refreshAdminAccess();
-    if (!didInitAuthRef.current) {
-      didInitAuthRef.current = true;
-      return;
-    }
-    const seqAtStart = patchSeqRef.current;
-    void fetchWorkspace()
-      .then((wsRes) => {
-        if (wsRes?.workspace && seqAtStart === patchSeqRef.current) {
-          setPreferences(normalizePreferences(wsRes.workspace));
-          setTelegramUser(wsRes.telegramUser ?? null);
-        }
-      })
-      .catch(() => {
-        // Keep current workspace if transient failure
-      });
   }, [authHeaders, refreshAdminAccess]);
 
   // Observe Firebase Auth state (token kept strictly in memory) & verify admin RBAC
